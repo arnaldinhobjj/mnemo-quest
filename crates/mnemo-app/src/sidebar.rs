@@ -46,7 +46,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let mut tabs = row![
         pill("Files".into(), Tab::Files),
         pill(activity_label, Tab::Activity),
-        pill("You".into(), Tab::You)
+        pill("You".into(), Tab::You),
+        pill("Quest".into(), Tab::Quest)
     ]
     .spacing(4);
     if app.selected.is_some() {
@@ -58,6 +59,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Tab::Activity => activity(app),
         Tab::Part => part_chat(app),
         Tab::You => you(app),
+        Tab::Quest => crate::quest_ui::view(app),
     };
     container(column![tabs, body].spacing(12))
         .padding(12)
@@ -67,7 +69,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-fn separator<'a>() -> Element<'a, Message> {
+pub(crate) fn separator<'a>() -> Element<'a, Message> {
     ui::line(Length::Fill, Length::Fixed(1.0), BORDER)
 }
 
@@ -336,7 +338,7 @@ fn note_row<'a>(depth: usize, note: &'a str) -> Element<'a, Message> {
 // ---------------------------------------------------------------------------------------
 // Activity
 
-fn section<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
+pub(crate) fn section<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
     column![text(title).size(14).font(SEMIBOLD).color(TEXT), body]
         .spacing(10)
         .into()
@@ -346,7 +348,7 @@ fn section<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Messag
 // You
 
 /// The colour of a concept status.
-fn status_colour(s: Status) -> Color {
+pub(crate) fn status_colour(s: Status) -> Color {
     match s {
         Status::Mastered => ui::ACCENT_INK,
         Status::Solid => OK,
@@ -356,7 +358,7 @@ fn status_colour(s: Status) -> Color {
     }
 }
 
-fn dot<'a>(colour: Color) -> Element<'a, Message> {
+pub(crate) fn dot<'a>(colour: Color) -> Element<'a, Message> {
     container(Space::new().width(8).height(8))
         .style(move |_: &Theme| container::Style {
             background: Some(Background::Color(colour)),

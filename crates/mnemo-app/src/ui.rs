@@ -143,6 +143,23 @@ macro_rules! icon_svg {
 }
 
 icon_svg!(CHEVRON_RIGHT, r#"<path d="M9.5 6l6 6-6 6"/>"#);
+// Mnemo Quest: the streak, a freeze day, a locked idea and a badge.
+icon_svg!(
+    FLAME,
+    r#"<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5 .3 1.6 1 2.6 2 3 .3-3-1-5.5.5-8z"/>"#
+);
+icon_svg!(
+    SNOW,
+    r#"<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 6l2.5-1.5M9.5 19.5 12 18l2.5 1.5"/>"#
+);
+icon_svg!(
+    LOCK,
+    r#"<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>"#
+);
+icon_svg!(
+    STAR,
+    r#"<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>"#
+);
 icon_svg!(CHEVRON_DOWN, r#"<path d="M6 9.5l6 6 6-6"/>"#);
 icon_svg!(
     SEARCH,

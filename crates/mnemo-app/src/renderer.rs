@@ -3,10 +3,11 @@
 //! headless snapshot example (which is how it is checked without a display).
 //!
 //! Frame structure:
-//! 1. Shadow pass: depth from the key light into a 2048² shadow map.
+//! 1. Shadow pass: depth from the key light into a 2048² shadow map. It is drawn again
+//!    only when a part or the light has moved, so a camera move alone doesn't pay for it.
 //! 2. Scene pass (4× MSAA): ground + parts with GGX shading and procedural surface finishes
 //!    into an HDR target, plus a selection mask and a view-space normal/depth buffer, all
-//!    resolved to single-sample textures.
+//!    resolved to single-sample textures. Parts outside the camera's view are skipped.
 //! 3. Ambient-occlusion pass: screen-space AO from the normal/depth buffer, so creases,
 //!    joints and contact points darken the way they do in real light.
 //! 4. Composite pass: background, blurred AO, ACES tone mapping and selection outlines,
@@ -14,11 +15,13 @@
 //!
 //! Only two bind groups are used per pipeline: iced creates its device with that limit.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 use iced::wgpu;
 use iced::wgpu::util::DeviceExt;
-use mnemo_3d::{Pose, Scene};
+use mnemo_3d::{Aabb, Pose, Scene};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -82,7 +85,7 @@ pub enum Highlight {
     Selected,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PartDraw {
     pub model: Mat4,
     pub color: [f32; 3],
@@ -160,7 +163,8 @@ pub struct SceneRenderer {
     ground_ib: wgpu::Buffer,
     vertex_buf: Option<wgpu::Buffer>,
     index_buf: Option<wgpu::Buffer>,
-    draws: Vec<DrawRange>,
+    /// Each part's index ranges: its full mesh, then its simpler versions.
+    draws: Vec<Vec<DrawRange>>,
     scene_key: Option<u64>,
     targets: Option<Targets>,
     output_srgb: bool,
@@ -168,6 +172,61 @@ pub struct SceneRenderer {
     frame_parts: usize,
     /// Which of this frame's parts are drawn.
     frame_visible: Vec<bool>,
+    /// Each part's box in its own space, and where it is in the world this frame.
+    local_bounds: Vec<Aabb>,
+    world_bounds: Vec<Aabb>,
+    /// The parts in view this frame, and the level of detail each is drawn at.
+    in_view: Vec<(u32, u8)>,
+    /// The level each part was last drawn at (a part changes level only once it is
+    /// clearly past the size where the levels meet, so it never flickers between two).
+    levels: Vec<u8>,
+    /// Triangles drawn by the last `render`.
+    triangles: AtomicUsize,
+    /// What the part uniforms and the shadow map were last made from. While only the
+    /// camera moves (walking through a palace), neither is made again.
+    last_parts: Vec<PartDraw>,
+    last_ground: [f32; 4],
+    last_shadow: Option<(Mat4, [f32; 4])>,
+    shadow_stale: AtomicBool,
+    /// Draw calls made by the last `render`.
+    drawn: AtomicUsize,
+}
+
+/// The six planes of a view-projection matrix (depth 0..1), pointing inwards.
+fn frustum(view_proj: Mat4) -> [Vec4; 6] {
+    let (x, y, z, w) = (
+        view_proj.row(0),
+        view_proj.row(1),
+        view_proj.row(2),
+        view_proj.row(3),
+    );
+    [w + x, w - x, w + y, w - y, z, w - z]
+}
+
+/// A part's radius on screen, in pixels, under which its simpler versions are drawn: the
+/// first under [`NEAR_PIXELS`], the second under [`FAR_PIXELS`].
+const NEAR_PIXELS: f32 = 90.0;
+const FAR_PIXELS: f32 = 34.0;
+
+/// The level of detail for a part `pixels` in radius on screen that was last drawn at
+/// level `was`. A part moves to another level only 12% past the size where the two meet.
+fn detail_level(pixels: f32, was: u8) -> u8 {
+    let level = |slack: f32| match pixels {
+        p if p >= NEAR_PIXELS * slack => 0,
+        p if p >= FAR_PIXELS * slack => 1,
+        _ => 2,
+    };
+    let (sharper, simpler) = (level(1.12), level(0.88));
+    was.clamp(simpler.min(sharper), sharper.max(simpler))
+}
+
+/// False only when the box is wholly outside one of the planes.
+fn in_frustum(planes: &[Vec4; 6], b: &Aabb) -> bool {
+    planes.iter().all(|p| {
+        let n = p.truncate();
+        let far = Vec3::select(n.cmpge(Vec3::ZERO), b.max, b.min);
+        n.dot(far) + p.w >= 0.0
+    })
 }
 
 fn uniform_entry(binding: u32, dynamic: bool, min: Option<u64>) -> wgpu::BindGroupLayoutEntry {
@@ -551,11 +610,31 @@ impl SceneRenderer {
             part_count: 0,
             frame_parts: 0,
             frame_visible: Vec::new(),
+            local_bounds: Vec::new(),
+            world_bounds: Vec::new(),
+            in_view: Vec::new(),
+            levels: Vec::new(),
+            triangles: AtomicUsize::new(0),
+            last_parts: Vec::new(),
+            last_ground: [f32::NAN; 4],
+            last_shadow: None,
+            shadow_stale: AtomicBool::new(true),
+            drawn: AtomicUsize::new(0),
         }
     }
 
     pub fn scene_key(&self) -> Option<u64> {
         self.scene_key
+    }
+
+    /// How many draw calls the last frame made (for the frame-time check).
+    pub fn drawn(&self) -> usize {
+        self.drawn.load(Ordering::Relaxed)
+    }
+
+    /// How many triangles the last frame drew (for the frame-time check).
+    pub fn triangles(&self) -> usize {
+        self.triangles.load(Ordering::Relaxed)
     }
 
     /// Uploads the scene's geometry. Call again only when the scene itself changes.
@@ -564,21 +643,25 @@ impl SceneRenderer {
         let mut indices: Vec<u32> = Vec::new();
         self.draws.clear();
         for part in &scene.parts {
-            let base_vertex = vertices.len() as i32;
-            let first_index = indices.len() as u32;
-            let m = &part.mesh;
-            vertices.extend((0..m.positions.len()).map(|i| Vertex {
-                pos: m.positions[i],
-                normal: m.normals[i],
-                color: m.colors.get(i).copied().unwrap_or([0.0; 4]),
-            }));
-            indices.extend_from_slice(&m.indices);
-            self.draws.push(DrawRange {
-                first_index,
-                index_count: m.indices.len() as u32,
-                base_vertex,
-            });
+            let mut ranges = Vec::with_capacity(1 + part.lods.len());
+            for m in std::iter::once(&part.mesh).chain(&part.lods) {
+                let base_vertex = vertices.len() as i32;
+                let first_index = indices.len() as u32;
+                vertices.extend((0..m.positions.len()).map(|i| Vertex {
+                    pos: m.positions[i],
+                    normal: m.normals[i],
+                    color: m.colors.get(i).copied().unwrap_or([0.0; 4]),
+                }));
+                indices.extend_from_slice(&m.indices);
+                ranges.push(DrawRange {
+                    first_index,
+                    index_count: m.indices.len() as u32,
+                    base_vertex,
+                });
+            }
+            self.draws.push(ranges);
         }
+        self.levels = vec![0; scene.parts.len()];
         let make = |label, contents: &[u8], usage| {
             (!contents.is_empty()).then(|| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -600,6 +683,11 @@ impl SceneRenderer {
         );
         self.part_count = scene.parts.len();
         self.scene_key = Some(key);
+        self.local_bounds = scene.parts.iter().map(|p| p.bounds).collect();
+        // New geometry: the uniforms and the shadow map are made again on the next frame.
+        self.last_parts.clear();
+        self.last_ground = [f32::NAN; 4];
+        self.last_shadow = None;
     }
 
     /// Uploads per-frame uniforms and (re)creates offscreen targets for the viewport size.
@@ -631,7 +719,30 @@ impl SceneRenderer {
 
         // One uniform slot per part, plus one for the ground.
         let n = frame.parts.len().min(self.part_count);
+        let parts = &frame.parts[..n];
+        let ground = [c.x, frame.ground_y, c.z, ground_radius];
+        let mut same = self.last_parts == parts && self.last_ground == ground;
+        // The shadow map only depends on where the parts and the light are.
+        let cut = globals.cut;
+        let placed = |p: &PartDraw| (p.model, p.visible, p.cutaway);
+        if self.last_shadow != Some((light_vp, cut))
+            || self.last_parts.len() != n
+            || self
+                .last_parts
+                .iter()
+                .zip(parts)
+                .any(|(a, b)| placed(a) != placed(b))
+        {
+            self.last_shadow = Some((light_vp, cut));
+            self.shadow_stale.store(true, Ordering::Relaxed);
+            self.world_bounds = parts
+                .iter()
+                .zip(&self.local_bounds)
+                .map(|(p, b)| b.transformed(p.model))
+                .collect();
+        }
         if n + 1 > self.part_capacity {
+            same = false;
             self.part_capacity = (n + 1).next_power_of_two();
             let (buf, bg) = make_part_buffer(
                 device,
@@ -642,6 +753,29 @@ impl SceneRenderer {
             self.part_buf = buf;
             self.part_bg = bg;
         }
+        self.frame_parts = n;
+        self.cull(frame);
+        let size = (frame.viewport_size.0.max(1), frame.viewport_size.1.max(1));
+        if self.targets.as_ref().map(|t| t.size) != Some(size) {
+            self.targets = Some(self.make_targets(device, size));
+        }
+        let params = PostParams {
+            texel: [
+                1.0 / size.0 as f32,
+                1.0 / size.1 as f32,
+                if self.output_srgb { 1.0 } else { 0.0 },
+                r * 0.06,
+            ],
+            proj: [frame.proj.x_axis.x, frame.proj.y_axis.y, 1.0, 0.0],
+        };
+        queue.write_buffer(&self.post_buf, 0, bytemuck::bytes_of(&params));
+        if same {
+            return;
+        }
+        self.last_parts = parts.to_vec();
+        self.last_ground = ground;
+        self.frame_visible = parts.iter().map(|p| p.visible).collect();
+
         let stride = self.part_stride as usize;
         let mut bytes = vec![0u8; (n + 1) * stride];
         let write = |bytes: &mut [u8],
@@ -694,23 +828,33 @@ impl SceneRenderer {
             [0.0; 4],
         );
         queue.write_buffer(&self.part_buf, 0, &bytes);
-        self.frame_parts = n;
-        self.frame_visible = frame.parts.iter().take(n).map(|p| p.visible).collect();
+    }
 
-        let size = (frame.viewport_size.0.max(1), frame.viewport_size.1.max(1));
-        if self.targets.as_ref().map(|t| t.size) != Some(size) {
-            self.targets = Some(self.make_targets(device, size));
+    /// Lists the parts the camera can see this frame, each with the level of detail its
+    /// size on screen calls for. They keep the scene's order, so which of two touching
+    /// surfaces shows never depends on where the camera is.
+    fn cull(&mut self, frame: &Frame) {
+        let planes = frustum(frame.proj * frame.view);
+        // Pixels a length of 1 covers at a distance of 1.
+        let zoom = frame.proj.y_axis.y * frame.viewport_size.1 as f32 * 0.5;
+        self.in_view.clear();
+        for (i, (b, p)) in self.world_bounds.iter().zip(frame.parts).enumerate() {
+            if !p.visible || !in_frustum(&planes, b) {
+                continue;
+            }
+            let most = self.draws.get(i).map_or(0, |d| d.len().saturating_sub(1));
+            let level = if most == 0 {
+                0
+            } else {
+                let away = (b.center() - frame.eye).length().max(1e-3);
+                let pixels = b.radius() * zoom / away;
+                let was = self.levels[i];
+                let level = detail_level(pixels, was).min(most as u8);
+                self.levels[i] = level;
+                level
+            };
+            self.in_view.push((i as u32, level));
         }
-        let params = PostParams {
-            texel: [
-                1.0 / size.0 as f32,
-                1.0 / size.1 as f32,
-                if self.output_srgb { 1.0 } else { 0.0 },
-                r * 0.06,
-            ],
-            proj: [frame.proj.x_axis.x, frame.proj.y_axis.y, 1.0, 0.0],
-        };
-        queue.write_buffer(&self.post_buf, 0, bytemuck::bytes_of(&params));
     }
 
     fn make_targets(&self, device: &wgpu::Device, size: (u32, u32)) -> Targets {
@@ -782,8 +926,11 @@ impl SceneRenderer {
         let n = self.frame_parts.min(self.draws.len());
         let slot = |i: usize| (i as u64 * self.part_stride) as u32;
 
-        // 1. Shadow map.
-        {
+        // 1. Shadow map, only when a part or the light has moved since it was drawn.
+        let mut drawn = 3 + self.in_view.len();
+        let mut triangles = 2;
+        if self.shadow_stale.swap(false, Ordering::Relaxed) {
+            drawn += self.frame_visible.iter().take(n).filter(|v| **v).count();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow pass"),
                 color_attachments: &[],
@@ -803,9 +950,12 @@ impl SceneRenderer {
             pass.set_vertex_buffer(0, vb.slice(..));
             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             for (i, d) in self.draws.iter().enumerate().take(n) {
-                if !self.frame_visible[i] {
+                // Shadows are cast by the full meshes: the map is drawn so rarely that
+                // it costs nothing, and a simpler caster would shade its own full mesh.
+                let Some(d) = d.first().filter(|_| self.frame_visible[i]) else {
                     continue;
-                }
+                };
+                triangles += d.index_count as usize / 3;
                 pass.set_bind_group(1, &self.part_bg, &[slot(i)]);
                 pass.draw_indexed(
                     d.first_index..d.first_index + d.index_count,
@@ -856,11 +1006,17 @@ impl SceneRenderer {
             // Parts.
             pass.set_vertex_buffer(0, vb.slice(..));
             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-            for (i, d) in self.draws.iter().enumerate().take(n) {
-                if !self.frame_visible[i] {
+            for &(i, level) in &self.in_view {
+                let Some(d) = self
+                    .draws
+                    .get(i as usize)
+                    .filter(|_| (i as usize) < n)
+                    .and_then(|d| d.get(level as usize))
+                else {
                     continue;
-                }
-                pass.set_bind_group(1, &self.part_bg, &[slot(i)]);
+                };
+                triangles += d.index_count as usize / 3;
+                pass.set_bind_group(1, &self.part_bg, &[slot(i as usize)]);
                 pass.draw_indexed(
                     d.first_index..d.first_index + d.index_count,
                     d.base_vertex,
@@ -868,6 +1024,8 @@ impl SceneRenderer {
                 );
             }
         }
+        self.drawn.store(drawn, Ordering::Relaxed);
+        self.triangles.store(triangles, Ordering::Relaxed);
 
         // 3. Ambient occlusion.
         {
@@ -1137,4 +1295,44 @@ fn fit_camera(
     cam.distance = d * 1.08;
     cam.zoom(zoom);
     cam
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn far_parts_are_drawn_simpler_and_never_flicker_between_levels() {
+        // Big on screen: the full mesh. Small: the simplest.
+        assert_eq!(detail_level(400.0, 0), 0);
+        assert_eq!(detail_level(400.0, 2), 0);
+        assert_eq!(detail_level(60.0, 0), 1);
+        assert_eq!(detail_level(60.0, 2), 1);
+        assert_eq!(detail_level(5.0, 0), 2);
+        // Right where two levels meet, a part keeps the one it has.
+        for was in [0, 1] {
+            assert_eq!(detail_level(NEAR_PIXELS * 1.05, was), was);
+            assert_eq!(detail_level(NEAR_PIXELS * 0.95, was), was);
+        }
+        for was in [1, 2] {
+            assert_eq!(detail_level(FAR_PIXELS * 1.05, was), was);
+            assert_eq!(detail_level(FAR_PIXELS * 0.95, was), was);
+        }
+    }
+
+    #[test]
+    fn a_box_is_out_of_view_only_when_wholly_outside() {
+        let view = Mat4::look_at_rh(Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO, Vec3::Y);
+        let planes = frustum(Mat4::perspective_rh(1.0, 1.5, 0.1, 100.0) * view);
+        let cube = |at: Vec3| Aabb {
+            min: at - Vec3::ONE,
+            max: at + Vec3::ONE,
+        };
+        assert!(in_frustum(&planes, &cube(Vec3::ZERO)));
+        // Half in at the edge of the view still counts.
+        assert!(in_frustum(&planes, &cube(Vec3::new(8.0, 0.0, 0.0))));
+        assert!(!in_frustum(&planes, &cube(Vec3::new(40.0, 0.0, 0.0))));
+        // Behind the camera.
+        assert!(!in_frustum(&planes, &cube(Vec3::new(0.0, 0.0, 20.0))));
+    }
 }

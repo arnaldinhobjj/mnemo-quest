@@ -17,6 +17,12 @@
 //! move reads as walking over to the next object. Entering another house or floor glides in
 //! from an overview of it. The house card shows when each
 //! object is due, and the bottom bar how many are due now.
+//!
+//! **Explore on foot**: the learner walks through the palace in first person
+//! ([`Explore`], `mnemo_3d::explore`): W A S D or the arrow keys to walk, drag to look,
+//! Page Up / Page Down for the stairs. Titles stay hidden; walking up to an object and
+//! pressing E (or clicking it) asks what it stands for, exactly as a stop on a walk does,
+//! and the answer is recorded and scheduled the same way.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,7 +35,8 @@ use iced::widget::{
     text, text_editor, text_input, tooltip, Space, Stack,
 };
 use iced::{Alignment, Element, Font, Length, Padding, Point};
-use mnemo_3d::templates::{self, PalaceHouse, PalaceObject, PalacePick};
+use mnemo_3d::explore::{Stride, Walker};
+use mnemo_3d::templates::{self, PalaceHouse, PalaceObject, PalacePick, PalacePlan};
 use mnemo_3d::{Pose, Scene};
 use mnemo_app::marking::{self, Marking};
 use mnemo_app::viewer::{next_scene_key, CameraMove, Viewer, ViewerMessage};
@@ -83,6 +90,163 @@ pub enum PalaceMsg {
     EditDescribe,
     EditSave,
     EditCancel,
+    /// Walk through the palace on foot.
+    Explore,
+    /// Back to the view from outside.
+    LeaveExplore,
+    /// A walking key went down or came up.
+    Move(Dir, bool),
+    /// Ask about the object the walker is facing.
+    Interact,
+    /// Take the stairs up (1) or down (-1).
+    Stairs(i32),
+}
+
+/// The ways to move on foot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    Ahead,
+    Back,
+    Left,
+    Right,
+    TurnLeft,
+    TurnRight,
+}
+
+/// Walking through the palace on foot.
+pub struct Explore {
+    plan: PalacePlan,
+    walker: Walker,
+    /// The walking keys held down, indexed as [`Dir`].
+    held: [bool; 6],
+    /// When the walker last moved (for the length of the next step).
+    last: Option<Instant>,
+    /// Objects asked about on this visit.
+    done: Vec<Stop>,
+    /// The frame rate while walking: the time and number of frames since it was last
+    /// read, and the last reading in frames a second.
+    paced: (f32, u32),
+    fps: Option<f32>,
+    /// How much of the full resolution the view is drawn at while moving. It steps down
+    /// when frames come slower than [`TARGET_FPS`], and a still view is always sharp.
+    scale: f32,
+    /// Readings in a row on target (positive) or short of it (negative).
+    run: i32,
+    /// The view is still drawn for moving: set by a step, and cleared a moment after the
+    /// last one (a held key can repeat as release and press), when one sharp frame follows.
+    moving: bool,
+}
+
+/// How long after the last step the view counts as moving.
+const SETTLE: Duration = Duration::from_millis(150);
+/// The frame rate walking should hold: below it the view is drawn with fewer pixels.
+const TARGET_FPS: f32 = 60.0;
+/// Frames between two readings of the frame rate, and the longest that many may take
+/// (so a very slow start is put right within a second).
+const PACE_FRAMES: u32 = 20;
+const PACE_TIME: f32 = 1.0;
+/// The least of the full resolution the moving view is ever drawn at.
+const MIN_SCALE: f32 = 0.5;
+/// Readings on target in a row before a lowered resolution is tried higher again.
+const STEADY: i32 = 15;
+
+impl Explore {
+    /// Counts a frame that took `dt` seconds while walking, and every [`PACE_FRAMES`] (or
+    /// [`PACE_TIME`]) reads the frame rate and lowers the resolution if it fell short.
+    fn pace(&mut self, dt: f32) {
+        self.paced.0 += dt;
+        self.paced.1 += 1;
+        if self.paced.1 < PACE_FRAMES && self.paced.0 < PACE_TIME {
+            return;
+        }
+        let fps = self.paced.1 as f32 / self.paced.0.max(1e-6);
+        self.paced = (0.0, 0);
+        self.fps = Some(fps);
+        (self.scale, self.run) = next_scale(self.scale, self.run, fps);
+    }
+
+    /// The resolution to draw at now: full when standing still.
+    fn render_scale(&self) -> f32 {
+        if self.moving {
+            self.scale
+        } else {
+            1.0
+        }
+    }
+
+    fn stride(&self) -> Stride {
+        let axis = |plus: Dir, minus: Dir| {
+            f32::from(u8::from(self.held[plus as usize]))
+                - f32::from(u8::from(self.held[minus as usize]))
+        };
+        Stride {
+            ahead: axis(Dir::Ahead, Dir::Back),
+            right: axis(Dir::Right, Dir::Left),
+            turn: axis(Dir::TurnLeft, Dir::TurnRight),
+        }
+    }
+
+    /// The object in front of the walker, within reach.
+    fn facing(&self) -> Option<Stop> {
+        self.walker.facing(&self.plan).map(|s| (s.house, s.item))
+    }
+}
+
+/// The resolution to draw at after a reading of `fps` at `scale`, and the new count of
+/// readings in a row on target (`run` > 0) or short of it (`run` < 0). One slow reading
+/// changes nothing (a single hitch is not a slow machine); a second lowers the resolution
+/// in proportion to the shortfall: pixels are what a slow graphics card runs out of, and
+/// their number goes with the square of the scale. After [`STEADY`] readings on target a
+/// lowered resolution is tried a step higher again.
+fn next_scale(scale: f32, run: i32, fps: f32) -> (f32, i32) {
+    // A little slack for an uneven frame.
+    if fps >= TARGET_FPS * 0.95 {
+        let run = run.max(0) + 1;
+        if run >= STEADY && scale < 1.0 {
+            return ((scale * 1.1).min(1.0), 0);
+        }
+        return (scale, run);
+    }
+    if run >= 0 {
+        return (scale, -1);
+    }
+    let lower = scale * (fps / TARGET_FPS).sqrt().clamp(0.7, 0.95);
+    (lower.max(MIN_SCALE), -1)
+}
+
+/// The message for a key pressed or released while exploring on foot, if it is one of the
+/// walking keys.
+pub fn explore_key(key: &iced::keyboard::Key, pressed: bool) -> Option<PalaceMsg> {
+    use iced::keyboard::key::Named;
+    use iced::keyboard::Key;
+    let dir = match key {
+        Key::Named(Named::ArrowUp) => Some(Dir::Ahead),
+        Key::Named(Named::ArrowDown) => Some(Dir::Back),
+        Key::Named(Named::ArrowLeft) => Some(Dir::TurnLeft),
+        Key::Named(Named::ArrowRight) => Some(Dir::TurnRight),
+        Key::Character(c) => match c.to_lowercase().as_str() {
+            "w" => Some(Dir::Ahead),
+            "s" => Some(Dir::Back),
+            "a" => Some(Dir::Left),
+            "d" => Some(Dir::Right),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(dir) = dir {
+        return Some(PalaceMsg::Move(dir, pressed));
+    }
+    if !pressed {
+        return None;
+    }
+    match key {
+        Key::Named(Named::Enter | Named::Space) => Some(PalaceMsg::Interact),
+        Key::Named(Named::PageUp) => Some(PalaceMsg::Stairs(1)),
+        Key::Named(Named::PageDown) => Some(PalaceMsg::Stairs(-1)),
+        Key::Named(Named::Escape) => Some(PalaceMsg::LeaveExplore),
+        Key::Character(c) if c.eq_ignore_ascii_case("e") => Some(PalaceMsg::Interact),
+        _ => None,
+    }
 }
 
 /// The one-line fields of the edit forms.
@@ -284,6 +448,8 @@ pub struct PalaceView {
     glide: Option<Glide>,
     /// The part the walk camera frames, and the scene (key) it belongs to.
     framed: Option<(u64, usize)>,
+    /// Walking through the palace on foot.
+    pub explore: Option<Explore>,
     pub error: Option<String>,
 }
 
@@ -371,7 +537,7 @@ impl PalaceView {
         let mut v = Self {
             dir,
             palace,
-            scene: Arc::new(Scene::from_spec(&templates::palace(&[]).0)),
+            scene: Arc::new(Scene::from_spec_detailed(&templates::palace(&[]).0)),
             picks: vec![],
             key: 0,
             yaw: YAW,
@@ -390,6 +556,7 @@ impl PalaceView {
             walk_floor: None,
             glide: None,
             framed: None,
+            explore: None,
             error,
         };
         v.rebuild();
@@ -427,12 +594,83 @@ impl PalaceView {
             }
             None => templates::palace(&all),
         };
-        let scene = Scene::from_spec(&spec);
+        let scene = Scene::from_spec_detailed(&spec);
         self.distance = scene.default_explode_distance();
         self.scene = Arc::new(scene);
         self.picks = picks;
         self.key = next_scene_key();
         self.hovered = None;
+        // The houses may have grown under the walker's feet.
+        if let Some(e) = &mut self.explore {
+            e.plan = templates::palace_plan(&houses(&self.palace));
+        }
+    }
+
+    /// Whether the learner is walking through the palace on foot.
+    pub fn exploring(&self) -> bool {
+        self.explore.is_some()
+    }
+
+    /// Puts the learner on the path in front of the house in view (or the first one), with
+    /// every house standing and the roofs on.
+    fn start_explore(&mut self) {
+        if self.palace.houses.is_empty() {
+            return;
+        }
+        let house = self.focus.unwrap_or(0);
+        self.end_walk();
+        self.open = None;
+        self.editing = None;
+        self.over_card = false;
+        self.explode = 0.0;
+        self.focus = None;
+        let plan = templates::palace_plan(&houses(&self.palace));
+        self.explore = Some(Explore {
+            walker: Walker::at_door(&plan, house),
+            plan,
+            held: [false; 6],
+            last: None,
+            done: Vec::new(),
+            paced: (0.0, 0),
+            fps: None,
+            scale: 1.0,
+            run: 0,
+            moving: false,
+        });
+        self.rebuild();
+    }
+
+    fn leave_explore(&mut self) {
+        if self.explore.take().is_some() {
+            self.walk = None;
+            self.yaw = YAW;
+            self.pitch = PITCH;
+            self.zoom = 1.0;
+        }
+    }
+
+    /// Asks what the object at `stop` stands for, where the walker stands: a walk of one
+    /// stop, without moving the camera.
+    fn ask_on_foot(&mut self, stop: Stop) {
+        let Some(house) = self.palace.houses.get(stop.0) else {
+            return;
+        };
+        if stop.1 >= house.items.len() {
+            return;
+        }
+        if let Some(e) = &mut self.explore {
+            e.held = [false; 6];
+            e.last = None;
+        }
+        self.walk = Some(Walk {
+            title: format!("On foot · {} house", house.topic),
+            order: vec![stop],
+            step: 0,
+            answer: String::new(),
+            revealed: None,
+            results: Vec::new(),
+            mark: None,
+        });
     }
 
     fn save(&mut self) {
@@ -498,6 +736,7 @@ impl PalaceView {
     }
 
     pub fn open_item(&mut self, house: usize, item: usize) {
+        self.leave_explore();
         if self
             .palace
             .houses
@@ -645,6 +884,26 @@ impl PalaceView {
 
     /// Moves a glide on to `now`; called every frame while one is under way.
     pub fn frame(&mut self, now: Instant) {
+        if let Some(e) = &mut self.explore {
+            let since = e.last.map(|t| now.saturating_duration_since(t));
+            let dt = since.map_or(0.0, |d| d.as_secs_f32());
+            if !e.stride().is_still() {
+                e.moving = true;
+            } else if since.is_none_or(|d| d > SETTLE) {
+                e.moving = false;
+            }
+            if !e.stride().is_still() || !e.moving {
+                e.last = Some(now);
+            }
+            let stride = e.stride();
+            e.walker.step(&e.plan, stride, dt);
+            // A first frame after standing still, or a hitch, says nothing about the pace.
+            if !stride.is_still() && dt > 0.0 && dt < 1.0 {
+                e.pace(dt);
+            } else if !e.moving {
+                e.paced = (0.0, 0);
+            }
+        }
         let Some(g) = &mut self.glide else {
             return;
         };
@@ -666,11 +925,20 @@ impl PalaceView {
     /// A camera move is under way (the app then asks for a frame every refresh).
     pub fn gliding(&self) -> bool {
         self.glide.is_some()
+            || self
+                .explore
+                .as_ref()
+                .is_some_and(|e| e.moving || (self.walk.is_none() && !e.stride().is_still()))
     }
 
     fn end_walk(&mut self) {
         self.glide = None;
         self.framed = None;
+        if self.explore.is_some() {
+            // On foot the question closes and the walker stays where they are.
+            self.walk = None;
+            return;
+        }
         if let Some(w) = self.walk.take() {
             // A review across houses ends with every house in view again.
             if w.order.iter().any(|&(h, _)| h != w.order[0].0) {
@@ -722,7 +990,64 @@ impl PalaceView {
                 _ => {}
             }
         }
+        if let Some(e) = &mut self.explore {
+            match &msg {
+                // On foot a drag looks around, and a click asks about an object in reach.
+                PalaceMsg::Viewer(ViewerMessage::Orbit(d)) => {
+                    e.walker.look(d.x * 0.005, d.y * 0.005);
+                    return None;
+                }
+                PalaceMsg::Viewer(ViewerMessage::Select(s)) => {
+                    let stand = match s.and_then(|i| self.picks.get(i)) {
+                        Some(&PalacePick::Item { house, item }) => e
+                            .plan
+                            .houses
+                            .get(house)
+                            .into_iter()
+                            .flat_map(|h| h.floors.iter())
+                            .flat_map(|f| f.stands.iter())
+                            .find(|st| st.item == item)
+                            .filter(|st| e.walker.reaches(st))
+                            .map(|st| (st.house, st.item)),
+                        _ => None,
+                    };
+                    if let Some(stop) = stand {
+                        self.ask_on_foot(stop);
+                    }
+                    return None;
+                }
+                PalaceMsg::Viewer(_) | PalaceMsg::SetExplode(_) | PalaceMsg::ResetView => {
+                    self.hovered = None;
+                    return None;
+                }
+                _ => {}
+            }
+        }
         match msg {
+            PalaceMsg::Explore => self.start_explore(),
+            PalaceMsg::LeaveExplore => self.leave_explore(),
+            PalaceMsg::Move(dir, down) => {
+                if let Some(e) = &mut self.explore {
+                    // Starting from rest, the step counts from this moment. (A held key
+                    // repeats as release and press, so `last` must survive those.)
+                    if down && e.stride().is_still() && self.walk.is_none() {
+                        e.last = Some(Instant::now());
+                    }
+                    e.held[dir as usize] = down && self.walk.is_none();
+                }
+            }
+            PalaceMsg::Interact => {
+                if self.walk.is_none() {
+                    if let Some(stop) = self.explore.as_ref().and_then(Explore::facing) {
+                        self.ask_on_foot(stop);
+                    }
+                }
+            }
+            PalaceMsg::Stairs(by) => {
+                if let Some(e) = self.explore.as_mut().filter(|_| self.walk.is_none()) {
+                    e.walker.climb(&e.plan, by);
+                }
+            }
             PalaceMsg::Viewer(ViewerMessage::Orbit(_) | ViewerMessage::ZoomBy(_))
                 if self.glide.is_some() =>
             {
@@ -850,6 +1175,17 @@ impl PalaceView {
                 let finished = w.finished();
                 self.palace.record_recall(stop.0, stop.1, grade);
                 self.save();
+                if self.explore.is_some() {
+                    // On foot each object is its own short walk: report it and walk on.
+                    let report = self.report();
+                    if let Some(e) = &mut self.explore {
+                        if !e.done.contains(&stop) {
+                            e.done.push(stop);
+                        }
+                    }
+                    self.walk = None;
+                    return report;
+                }
                 if finished {
                     return self.report();
                 }
@@ -927,9 +1263,15 @@ impl PalaceView {
 
     fn report(&self) -> Option<WalkReport> {
         let w = self.walk.as_ref()?;
-        let title = match w.title.strip_prefix("Walking") {
-            Some(rest) => format!("Walked{rest}"),
-            None => format!(
+        let on_foot = w
+            .results
+            .first()
+            .filter(|_| self.explore.is_some())
+            .and_then(|&((h, i), _)| self.palace.houses.get(h)?.items.get(i));
+        let title = match (on_foot, w.title.strip_prefix("Walking")) {
+            (Some(item), _) => format!("Walked up to “{}”", item.title),
+            (None, Some(rest)) => format!("Walked{rest}"),
+            (None, None) => format!(
                 "Reviewed {} object{}",
                 w.results.len(),
                 if w.results.len() == 1 { "" } else { "s" }
@@ -949,7 +1291,113 @@ impl PalaceView {
         })
     }
 
+    /// On foot: what to do about the object in front, at the bottom of the view. The
+    /// object's title stays hidden: saying what it stands for is the game.
+    fn prompt(&self) -> Option<Element<'_, Message>> {
+        let e = self.explore.as_ref().filter(|_| self.walk.is_none())?;
+        let (line, sub): (String, String) = match e.facing() {
+            Some(stop) => {
+                let item = self.palace.houses.get(stop.0)?.items.get(stop.1)?;
+                let sub = if e.done.contains(&stop) {
+                    "You answered this one on this visit.".to_string()
+                } else if item.recall.is_new() {
+                    "New: you haven't recalled it yet.".to_string()
+                } else if item.recall.due <= now_secs() {
+                    "Due for review.".to_string()
+                } else {
+                    format!("Next review {}.", when(item.recall.due, now_secs()))
+                };
+                ("Press E: what does this stand for?".to_string(), sub)
+            }
+            None if e.done.is_empty() && e.walker.inside.is_none() => (
+                "Walk in: W A S D or the arrow keys".to_string(),
+                "Drag to look around. Walk up to an object to recall it.".to_string(),
+            ),
+            None => return None,
+        };
+        let card = container(
+            column![
+                text(line).size(14).font(Font {
+                    weight: Weight::Semibold,
+                    ..Font::DEFAULT
+                }),
+                text(sub).size(12).color(MUTED),
+            ]
+            .spacing(2)
+            .align_x(Alignment::Center),
+        )
+        .padding([8, 14])
+        .style(ui::editor_panel);
+        Some(
+            container(card)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::End)
+                .padding(16)
+                .into(),
+        )
+    }
+
+    /// The bar under the view while on foot: where the walker is, the stairs and the way
+    /// out.
+    fn explore_bar(&self, e: &Explore) -> (String, Element<'_, Message>) {
+        let total = self.palace.item_count();
+        let place = match e.walker.inside.and_then(|(h, f)| {
+            let house = self.palace.houses.get(h)?;
+            let floors = e.plan.houses.get(h)?.floors.len();
+            Some((house, f, floors))
+        }) {
+            Some((house, _, 1)) => format!("{} house", house.topic),
+            Some((house, f, floors)) => {
+                format!("{} house, floor {} of {floors}", house.topic, f + 1)
+            }
+            None => "Outside".to_string(),
+        };
+        let status = format!(
+            "On foot · {place} · {} of {total} recalled · W A S D walk • drag looks • E recalls",
+            e.done.len()
+        );
+        // The frame rate of the last stretch walked, and the resolution it was drawn at
+        // when that had to come down to hold the pace.
+        let pace = e.fps.map_or(String::new(), |fps| {
+            if e.scale < 0.995 {
+                format!("{fps:.0} fps at {:.0}% detail", e.scale * 100.0)
+            } else {
+                format!("{fps:.0} fps")
+            }
+        });
+        let stairs = |label: &'static str, by: i32| {
+            button(text(label).size(13))
+                .padding([5, 12])
+                .style(ui::chip)
+                .on_press_maybe(
+                    (self.walk.is_none() && e.walker.can_climb(&e.plan, by))
+                        .then_some(Message::Palace(PalaceMsg::Stairs(by))),
+                )
+        };
+        let mut controls = row![].spacing(8).align_y(Alignment::Center);
+        if e.walker.floors_here(&e.plan) > 1 {
+            controls = controls
+                .push(stairs("Upstairs (PgUp)", 1))
+                .push(stairs("Downstairs (PgDn)", -1));
+        }
+        let controls = controls
+            .push(Space::new().width(Length::Fill))
+            .push(text(pace).size(12).color(MUTED))
+            .push(
+                button(text("Leave (Esc)").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::Palace(PalaceMsg::LeaveExplore)),
+            );
+        (status, controls.into())
+    }
+
     fn tooltip(&self) -> Option<Element<'_, Message>> {
+        if self.explore.is_some() {
+            return None;
+        }
         if self.walk.is_some() || (self.over_card && self.open.is_some()) {
             return None;
         }
@@ -1764,9 +2212,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         _ => None,
     };
     // Only objects get the hover outline; walls and roofs just show the tooltip.
-    let hovered = p
-        .hovered
-        .filter(|&i| matches!(p.picks.get(i), Some(PalacePick::Item { .. })));
+    let hovered = match &p.explore {
+        // On foot the object in reach is outlined instead.
+        Some(e) => e
+            .facing()
+            .filter(|_| p.walk.is_none())
+            .and_then(|(h, i)| p.part_of(h, i)),
+        None => p
+            .hovered
+            .filter(|&i| matches!(p.picks.get(i), Some(PalacePick::Item { .. }))),
+    };
     let viewer = shader(Viewer {
         scene: p.scene.clone(),
         scene_key: p.key,
@@ -1785,8 +2240,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
         selected,
         tints: vec![],
         track_pointer: true,
-        frame_part: walk_part,
+        frame_part: walk_part.filter(|_| p.explore.is_none()),
         camera_move: p.glide.as_ref().map(Glide::camera_move),
+        eye: p.explore.as_ref().map(|e| e.walker.camera(&e.plan)),
+        scale: p.explore.as_ref().map_or(1.0, Explore::render_scale),
     })
     .width(Length::Fill)
     .height(Length::Fill);
@@ -1806,6 +2263,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     if let Some(tip) = p.tooltip() {
         stack = stack.push(tip);
+    }
+    if let Some(prompt) = p.prompt() {
+        stack = stack.push(prompt);
+    }
+    if let Some(e) = &p.explore {
+        let (status, controls) = p.explore_bar(e);
+        return column![
+            container(stack).width(Length::Fill).height(Length::Fill),
+            text(status).size(13).color(MUTED),
+            controls
+        ]
+        .spacing(8)
+        .into();
     }
 
     let n_items = p.palace.item_count();
@@ -1899,6 +2369,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
             true,
         ));
     }
+    if !p.palace.houses.is_empty() {
+        controls = controls.push(
+            button(
+                text("Explore on foot")
+                    .size(13)
+                    .wrapping(text::Wrapping::None),
+            )
+            .padding([5, 12])
+            .style(ui::chip)
+            .on_press(Message::Palace(PalaceMsg::Explore)),
+        );
+    }
     controls = controls.push(reminder_button(app.reminders_on()));
     if p.focus.is_some() && p.walk.is_none() {
         controls = controls.push(
@@ -1932,6 +2414,34 @@ pub fn walk_score(remembered: usize, half: usize, total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_frame_rate_lowers_the_resolution_but_never_below_half() {
+        // On target (or a frame short of it) nothing changes.
+        assert_eq!(next_scale(1.0, 0, 60.0), (1.0, 1));
+        assert_eq!(next_scale(1.0, 3, 120.0), (1.0, 4));
+        assert_eq!(next_scale(0.8, 0, 58.0), (0.8, 1));
+        // One slow reading alone changes nothing either: it may be a single hitch.
+        assert_eq!(next_scale(1.0, 5, 30.0), (1.0, -1));
+        // A second in a row gives the view fewer pixels, more of them the further short.
+        let (a, b) = (next_scale(1.0, -1, 50.0).0, next_scale(1.0, -1, 30.0).0);
+        assert!(b < a && a < 1.0, "{a} {b}");
+        // However slow, it stops at half.
+        let (mut scale, mut run) = (1.0, 0);
+        for _ in 0..20 {
+            (scale, run) = next_scale(scale, run, 5.0);
+        }
+        assert_eq!(scale, MIN_SCALE);
+        // Back on target for a while, it is tried a step sharper, up to full.
+        for _ in 0..STEADY {
+            (scale, run) = next_scale(scale, run, 60.0);
+        }
+        assert!(scale > MIN_SCALE && scale < 1.0, "{scale}");
+        for _ in 0..STEADY * 10 {
+            (scale, run) = next_scale(scale, run, 60.0);
+        }
+        assert_eq!(scale, 1.0);
+    }
 
     #[test]
     fn walk_scores_count_half_answers_apart() {

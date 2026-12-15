@@ -305,6 +305,14 @@ pub enum Shape {
         #[serde(default)]
         bore_radius: f32,
     },
+    /// A model made in Blender and built into the app ([`crate::assets::model`]), standing
+    /// on the origin, at `scale` times its own size. It carries its own colours and
+    /// simpler versions of itself for when it is far away.
+    Asset {
+        name: String,
+        #[serde(default = "one")]
+        scale: f32,
+    },
 }
 
 fn default_color() -> [f32; 3] {
@@ -543,6 +551,14 @@ impl Shape {
             } => (size_ok(*major_radius) && size_ok(*minor_radius))
                 .then_some(())
                 .ok_or("torus radii must be positive"),
+            Shape::Asset { name, scale } => {
+                if !size_ok(*scale) {
+                    return Err("a model's scale must be positive");
+                }
+                crate::assets::model(name)
+                    .map(|_| ())
+                    .ok_or("no built-in model has that name")
+            }
             Shape::Gear {
                 teeth,
                 root_radius,

@@ -329,6 +329,19 @@ rebuilt from the library match the originals at every driver position.
 `templates/palace.rs` builds scenes from *combinations* rather than one fixed model: each
 object is furniture + a covering + a thing on top, chosen by name. The method:
 
+- The furniture and the things on top are **Blender models**: the design sheet
+  `scripts/blender/palace_items.json` lists each piece's sub-shapes, and
+  `scripts/blender/build_palace_items.py` builds them in Blender at three levels of detail
+  (segments by size, bevels dropped and small details left out further away) into
+  `crates/mnemo-3d/assets/palace/`. Change the sheet or the script (or the piece by hand in
+  `palace_items.blend`, exporting it with the node names `lod0`, `lod1`, `lod2`), run the
+  script, commit its output, and look at the `object` snapshot. Keep a piece under 6,000
+  triangles up close and 600 far away (the asset tests check both). Coverings stay in
+  code, since they have to fit each piece's top.
+- **Spend triangles by size on screen.** A scene with many small objects needs levels of
+  detail (`Scene::from_spec_detailed`) and round shapes with segments chosen by their size
+  (the palace's `around`): a pea and a dome must not get the same 32 segments. Check
+  `walk_bench`'s triangle counts before and after.
 - Build every catalogue piece at its natural size in its own frame (origin on the floor at
   the footprint centre, front +Z) and return its sub-shapes plus the facts the next layer
   needs (the furniture's top surface and footprint).

@@ -231,6 +231,7 @@ mod palace;
 pub use engine::engine_demo;
 pub use palace::{
     demo_houses, item_facing, item_floor, item_view, items_through_floor, lookup, object_shapes,
-    palace, palace_with_roofs, rooms_for, PalaceHouse, PalaceObject, PalacePick, BASES, COVERINGS,
+    palace, palace_plan, palace_with_roofs, rooms_for, Block, FloorPlan, HousePlan, PalaceHouse,
+    PalaceObject, PalacePick, PalacePlan, Stand, BASES, COVERINGS, EYE_HEIGHT, STAND_RADIUS,
     STYLES, TOPPERS,
 };

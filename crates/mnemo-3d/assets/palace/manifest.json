@@ -1,0 +1,406 @@
+[
+ {
+  "kind": "base",
+  "name": "bed",
+  "size": [
+   21.0,
+   14.399999618530273
+  ],
+  "top_half": [
+   9.0,
+   6.400000095367432
+  ],
+  "top_y": 6.800000190734863,
+  "file": "base_bed.glb",
+  "triangles": [
+   1508,
+   420,
+   212
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "sofa",
+  "size": [
+   18.0,
+   8.0
+  ],
+  "top_half": [
+   7.0,
+   3.0
+  ],
+  "top_y": 5.800000190734863,
+  "file": "base_sofa.glb",
+  "triangles": [
+   2456,
+   728,
+   248
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "armchair",
+  "size": [
+   9.0,
+   8.0
+  ],
+  "top_half": [
+   2.5,
+   3.0
+  ],
+  "top_y": 5.800000190734863,
+  "file": "base_armchair.glb",
+  "triangles": [
+   1704,
+   552,
+   280
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "table",
+  "size": [
+   16.0,
+   10.0
+  ],
+  "top_half": [
+   7.599999904632568,
+   4.599999904632568
+  ],
+  "top_y": 7.800000190734863,
+  "file": "base_table.glb",
+  "triangles": [
+   584,
+   216,
+   88
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "bathtub",
+  "size": [
+   16.0,
+   8.0
+  ],
+  "top_half": [
+   7.0,
+   3.0
+  ],
+  "top_y": 5.599999904632568,
+  "file": "base_bathtub.glb",
+  "triangles": [
+   1280,
+   316,
+   192
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "fridge",
+  "size": [
+   8.0,
+   7.0
+  ],
+  "top_half": [
+   3.799999952316284,
+   3.299999952316284
+  ],
+  "top_y": 17.5,
+  "file": "base_fridge.glb",
+  "triangles": [
+   300,
+   108,
+   60
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "piano",
+  "size": [
+   14.0,
+   7.0
+  ],
+  "top_half": [
+   6.800000190734863,
+   2.299999952316284
+  ],
+  "top_y": 13.5,
+  "file": "base_piano.glb",
+  "triangles": [
+   388,
+   228,
+   84
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "bookshelf",
+  "size": [
+   10.0,
+   4.0
+  ],
+  "top_half": [
+   4.599999904632568,
+   1.7999999523162842
+  ],
+  "top_y": 17.600000381469727,
+  "file": "base_bookshelf.glb",
+  "triangles": [
+   576,
+   576,
+   576
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "wardrobe",
+  "size": [
+   12.0,
+   6.0
+  ],
+  "top_half": [
+   6.0,
+   3.0
+  ],
+  "top_y": 20.600000381469727,
+  "file": "base_wardrobe.glb",
+  "triangles": [
+   440,
+   120,
+   72
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "stove",
+  "size": [
+   8.0,
+   7.0
+  ],
+  "top_half": [
+   3.799999952316284,
+   3.299999952316284
+  ],
+  "top_y": 8.699999809265137,
+  "file": "base_stove.glb",
+  "triangles": [
+   2644,
+   604,
+   292
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "toilet",
+  "size": [
+   6.400000095367432,
+   7.0
+  ],
+  "top_half": [
+   3.0,
+   1.2999999523162842
+  ],
+  "top_y": 10.300000190734863,
+  "file": "base_toilet.glb",
+  "triangles": [
+   1350,
+   312,
+   124
+  ]
+ },
+ {
+  "kind": "base",
+  "name": "grandfather clock",
+  "size": [
+   5.599999904632568,
+   3.799999952316284
+  ],
+  "top_half": [
+   1.600000023841858,
+   1.399999976158142
+  ],
+  "top_y": 22.299999237060547,
+  "file": "base_grandfather_clock.glb",
+  "triangles": [
+   1284,
+   300,
+   140
+  ]
+ },
+ {
+  "height": 5.0,
+  "kind": "topper",
+  "name": "radio",
+  "file": "topper_radio.glb",
+  "triangles": [
+   1464,
+   424,
+   228
+  ]
+ },
+ {
+  "height": 4.800000190734863,
+  "kind": "topper",
+  "name": "rubber duck",
+  "file": "topper_rubber_duck.glb",
+  "triangles": [
+   786,
+   200,
+   112
+  ]
+ },
+ {
+  "height": 3.5999999046325684,
+  "kind": "topper",
+  "name": "trumpet",
+  "file": "topper_trumpet.glb",
+  "triangles": [
+   1088,
+   356,
+   196
+  ]
+ },
+ {
+  "height": 7.099999904632568,
+  "kind": "topper",
+  "name": "lightbulb",
+  "file": "topper_lightbulb.glb",
+  "triangles": [
+   2420,
+   530,
+   262
+  ]
+ },
+ {
+  "height": 6.0,
+  "kind": "topper",
+  "name": "gear",
+  "file": "topper_gear.glb",
+  "triangles": [
+   464,
+   260,
+   252
+  ]
+ },
+ {
+  "height": 4.599999904632568,
+  "kind": "topper",
+  "name": "magnet",
+  "file": "topper_magnet.glb",
+  "triangles": [
+   404,
+   128,
+   68
+  ]
+ },
+ {
+  "height": 4.699999809265137,
+  "kind": "topper",
+  "name": "apple",
+  "file": "topper_apple.glb",
+  "triangles": [
+   290,
+   146,
+   88
+  ]
+ },
+ {
+  "height": 6.900000095367432,
+  "kind": "topper",
+  "name": "umbrella",
+  "file": "topper_umbrella.glb",
+  "triangles": [
+   524,
+   176,
+   78
+  ]
+ },
+ {
+  "height": 4.900000095367432,
+  "kind": "topper",
+  "name": "trophy",
+  "file": "topper_trophy.glb",
+  "triangles": [
+   1428,
+   312,
+   158
+  ]
+ },
+ {
+  "height": 5.900000095367432,
+  "kind": "topper",
+  "name": "globe",
+  "file": "topper_globe.glb",
+  "triangles": [
+   1936,
+   384,
+   172
+  ]
+ },
+ {
+  "height": 5.300000190734863,
+  "kind": "topper",
+  "name": "alarm clock",
+  "file": "topper_alarm_clock.glb",
+  "triangles": [
+   424,
+   212,
+   144
+  ]
+ },
+ {
+  "height": 5.5,
+  "kind": "topper",
+  "name": "cake",
+  "file": "topper_cake.glb",
+  "triangles": [
+   2120,
+   572,
+   276
+  ]
+ },
+ {
+  "height": 8.800000190734863,
+  "kind": "topper",
+  "name": "rocket",
+  "file": "topper_rocket.glb",
+  "triangles": [
+   864,
+   276,
+   162
+  ]
+ },
+ {
+  "height": 4.400000095367432,
+  "kind": "topper",
+  "name": "teapot",
+  "file": "topper_teapot.glb",
+  "triangles": [
+   934,
+   310,
+   148
+  ]
+ },
+ {
+  "height": 3.9000000953674316,
+  "kind": "topper",
+  "name": "crown",
+  "file": "topper_crown.glb",
+  "triangles": [
+   2192,
+   488,
+   304
+  ]
+ },
+ {
+  "height": 8.0,
+  "kind": "topper",
+  "name": "cactus",
+  "file": "topper_cactus.glb",
+  "triangles": [
+   1006,
+   256,
+   124
+  ]
+ }
+]

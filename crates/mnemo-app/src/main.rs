@@ -16,6 +16,7 @@ mod editor;
 mod engine_captions;
 mod engine_run;
 mod palace_view;
+mod quest_ui;
 mod sidebar;
 mod slash;
 mod tutor;
@@ -140,6 +141,8 @@ pub enum Tab {
     Part,
     /// What the learner knows, and which ways of explaining work for them.
     You,
+    /// Mnemo Quest: level, streak, today's quests, the skill tree and badges.
+    Quest,
 }
 
 /// The collapsible step lists in the Activity panel.
@@ -724,6 +727,10 @@ pub struct App {
     pub checks: mnemo_core::checks::Deck,
     /// Every concept taught, with how well it is known (`~/Mnemo/Learner/concepts.json`).
     pub concepts: mnemo_core::mastery::Concepts,
+    /// XP, streak days and quests (`~/Mnemo/Learner/game.json`).
+    pub game: mnemo_core::game::Game,
+    /// The learner's offset from UTC in seconds, so a streak day ends at their midnight.
+    pub utc_offset: i64,
     /// The You tab is asking whether to forget the ways-that-work tally.
     pub confirm_forget: bool,
     /// A review of due quick checks in progress.
@@ -1157,6 +1164,29 @@ explain why it goes in that order?",
 }
 
 /// Where the learner profile is kept (`~/Mnemo/Learner`): which ways of explaining work.
+/// The learner's offset from UTC in seconds, read once at start (`date +%z`, "-0300").
+/// 0 when it can't be read.
+fn utc_offset() -> i64 {
+    let out = std::process::Command::new("date").arg("+%z").output();
+    out.ok()
+        .and_then(|o| parse_utc_offset(String::from_utf8_lossy(&o.stdout).trim()))
+        .unwrap_or(0)
+}
+
+fn parse_utc_offset(s: &str) -> Option<i64> {
+    let (sign, rest) = match s.as_bytes().first()? {
+        b'+' => (1, &s[1..]),
+        b'-' => (-1, &s[1..]),
+        _ => return None,
+    };
+    if rest.len() != 4 || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let h: i64 = rest[..2].parse().ok()?;
+    let m: i64 = rest[2..].parse().ok()?;
+    Some(sign * (h * 3600 + m * 60))
+}
+
 fn learner_dir(projects_dir: &Path) -> PathBuf {
     projects_dir
         .parent()
@@ -1398,6 +1428,8 @@ impl App {
             order_draft: Vec::new(),
             checks: Default::default(),
             concepts: Default::default(),
+            game: Default::default(),
+            utc_offset: utc_offset(),
             confirm_forget: false,
             review: None,
             video_files: HashMap::new(),
@@ -1415,6 +1447,11 @@ impl App {
         app.learner = mnemo_core::teaching::Learner::load(&learner_dir(&app.projects_dir));
         app.checks = mnemo_core::checks::Deck::load(&learner_dir(&app.projects_dir));
         app.concepts = mnemo_core::mastery::Concepts::load(&learner_dir(&app.projects_dir));
+        app.game = mnemo_core::game::Game::load(
+            &learner_dir(&app.projects_dir),
+            &app.concepts,
+            app.utc_offset,
+        );
         app.papers = mnemo_core::paper::Papers::load(&papers_dir(&app.projects_dir));
         app.keys = KeyStore::new(settings_dir(&app.projects_dir));
         app.api_key = app.keys.get();
@@ -1493,6 +1530,25 @@ impl App {
         };
         let palace = if self.palace.gliding() {
             iced::window::frames().map(Message::PalaceFrame)
+        } else {
+            Subscription::none()
+        };
+        // Walking keys while exploring the palace on foot: presses only when no text box
+        // took them, releases always (so a key let go while typing never stays held).
+        let on_foot = if self.workspace_open && self.palace_shown && self.palace.exploring() {
+            iced::event::listen_with(|event, status, _| match event {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key, modifiers, ..
+                }) if status == iced::event::Status::Ignored
+                    && !(modifiers.command() || modifiers.control() || modifiers.alt()) =>
+                {
+                    palace_view::explore_key(&key, true).map(Message::Palace)
+                }
+                iced::Event::Keyboard(iced::keyboard::Event::KeyReleased { key, .. }) => {
+                    palace_view::explore_key(&key, false).map(Message::Palace)
+                }
+                _ => None,
+            })
         } else {
             Subscription::none()
         };
@@ -1586,6 +1642,7 @@ impl App {
             engine,
             anims,
             palace,
+            on_foot,
             due,
             focus,
             videos,
@@ -2441,7 +2498,11 @@ impl App {
                 | Message::AttemptFirst
                 | Message::QueueEdit(_)
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
+        let asking = self.palace.walk.is_some();
         self.apply(message);
+        // On foot, a question opened by walking up to an object takes the cursor too.
+        let focus_walk =
+            focus_walk || (self.palace.exploring() && !asking && self.palace.walk.is_some());
         if let Some(id) = self.focus_after.take() {
             return iced::widget::operation::focus(id);
         }
@@ -2630,6 +2691,9 @@ impl App {
                     }
                     self.activity
                         .record(ActivityKind::Brain, r.title.clone(), lines);
+                    let now = mnemo_core::chat_store::now_secs();
+                    let gain = self.game.walk(r.remembered, r.half, now, self.utc_offset);
+                    self.show_gain(gain);
                 }
             }
             Message::OpenPalaceItem(topic, title) => {
@@ -3424,8 +3488,12 @@ impl App {
         );
         self.save_checks();
         // A memory card is marked by the learner, so it moves on the ladder but is not
-        // evidence for its idea: only an answer the app or Claude marks is.
+        // evidence for its idea: only an answer the app or Claude marks is. Reviewing it
+        // is still practice, which the game counts.
         if flash {
+            let now = mnemo_core::chat_store::now_secs();
+            let gain = self.game.cards(1, now, self.utc_offset);
+            self.show_gain(gain);
             return;
         }
         if let Some(c) = self.checks.cards.get(card) {
@@ -5526,6 +5594,46 @@ given to the tutor.",
             lines.extend(c.next_step(now));
             self.activity.record(ActivityKind::Brain, title, lines);
         }
+        // The game pays for the answer marked, never for how a lesson was taken.
+        if let (Some(e), Some(seen)) = (evidence, c.seen.last()) {
+            let (cname, rested) = (c.name.clone(), seen.rested);
+            let gain = self
+                .game
+                .evidence(&cname, e, rested, after, now, self.utc_offset);
+            self.show_gain(gain);
+        }
+    }
+
+    /// Saves the game ledger and logs what was earned in Activity: one line with the XP
+    /// and why, and a line of its own for a new level.
+    fn show_gain(&mut self, gain: mnemo_core::game::Gain) {
+        use mnemo_core::game;
+        if gain.is_empty() {
+            return;
+        }
+        if let Err(e) = self.game.save(&learner_dir(&self.projects_dir)) {
+            let id = self.activity.start(ActivityKind::Brain, "Save your quest");
+            self.activity.fail(id, e.to_string());
+        }
+        self.activity.record(
+            ActivityKind::Brain,
+            format!("+{} XP", gain.xp()),
+            gain.awards
+                .iter()
+                .map(|a| format!("+{} · {}", a.xp, a.why))
+                .collect(),
+        );
+        if let Some(level) = gain.level_up {
+            self.activity.record(
+                ActivityKind::Brain,
+                format!("Level {level}: {}", game::title(level)),
+                vec![format!(
+                    "{} XP in all. Next level at {} XP.",
+                    self.game.xp,
+                    game::level_floor(level + 1)
+                )],
+            );
+        }
     }
 
     /// Records in Activity how a teach-back went (the finished reply's feedback block), and
@@ -6334,6 +6442,8 @@ given to the tutor.",
             track_pointer: false,
             frame_part: None,
             camera_move: None,
+            eye: None,
+            scale: 1.0,
         })
         .width(Length::Fill)
         .height(Length::Fill);
@@ -6595,5 +6705,19 @@ mod outbox_tests {
         assert_eq!(o.items, [q("b"), q("draft")]);
         assert_eq!(o.edit(9, Some(q("x"))), None);
         assert_eq!(o.items.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::parse_utc_offset;
+
+    #[test]
+    fn reads_date_offsets() {
+        assert_eq!(parse_utc_offset("-0300"), Some(-3 * 3600));
+        assert_eq!(parse_utc_offset("+0530"), Some(5 * 3600 + 1800));
+        assert_eq!(parse_utc_offset("+0000"), Some(0));
+        assert_eq!(parse_utc_offset("UTC"), None);
+        assert_eq!(parse_utc_offset(""), None);
     }
 }

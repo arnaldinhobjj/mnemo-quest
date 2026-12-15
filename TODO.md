@@ -5,6 +5,34 @@ Working list of everything still to build or check. Sections follow the mileston
 
 ## Now (open items from the current work)
 
+### Mnemo Quest (the game layer)
+
+- [x] XP, levels, streak with freeze days, daily quests, badges, skill tree, the Quest tab,
+      "+N XP" lines in Activity (`mnemo_core::game`, `quest_ui.rs`).
+- [ ] A moment of celebration in the chat when XP is earned or a level is reached (today
+      it shows only in Activity and the Quest tab).
+- [ ] Skill tree: click an idea to open its lesson or start a refresher.
+- [x] Explore the memory palace on foot (`mnemo_3d::explore`, `templates::palace_plan`,
+      `palace_view::Explore`): walls, doorways, stairs, recall an object by walking up to it.
+- [ ] On foot: real staircases instead of Page Up / Page Down, footsteps, a map of the
+      houses, and markers over objects that are due.
+- [x] On foot at 60 frames a second: the shadow map and the part data are made again only
+      when a part or the light moves, parts out of view are skipped, and the moving view is
+      drawn with fewer pixels when frames come slower than 60 a second (sharp again at
+      rest). The frame rate shows next to **Leave**; `walk_bench` times a walk.
+- [x] Palace furniture and toppers are Blender models (`scripts/blender/`, built into the
+      app from `crates/mnemo-3d/assets/palace/`), each at three levels of detail that swap
+      with their size on screen; coverings and houses spend segments by size. The sample
+      palace went from 475,000 triangles to 157,000 (75,000 and 49,000 at the far levels).
+- [ ] Palace models: the Blender pieces carry the earlier designs over one to one; richer
+      shapes (sculpted cushions, real bevels) can now be made by hand in the .blend file.
+- [ ] On foot: check the feel and the frame rate on a real Mac (walking and turning
+      speed, mouse look); only tried under a slow software renderer so far.
+- [ ] Memory palace rooms as unlocks.
+- [ ] "Game first" ideas held for later: a world map of topics, boss quizzes, lives.
+- [ ] The time zone is read once at start (`date +%z`): a trip or a clock change needs a
+      restart.
+
 - [x] Local AI: connect a model running on this computer through any OpenAI-compatible server (Ollama, LM Studio, llama.cpp's server) from the **AI team** card (`mnemo_llm::local`, `Settings/ai.json`). It answers the chat like Claude does; no web search, so Research first stays with Claude.
 - [x] AI team: an orchestrator hands each message to the best-fitting specialist (Tutor, Quiz maker, Card maker, Coach), checks the reply and sends it back with what to fix, at most twice (`mnemo_core::team`, `mnemo_app::team`). Off by default; each seat can use a different AI.
 - [?] Local AI and AI team: only checked against `scripts/mock_claude.py`. Try a real Ollama and LM Studio (model list, streaming, a reasoning model's `<think>` text left out, a slow first reply while the model loads) and the team on a real Claude key (how often the orchestrator sends a good draft back, and what a message then costs).
