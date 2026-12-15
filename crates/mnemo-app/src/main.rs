@@ -1533,6 +1533,25 @@ impl App {
         } else {
             Subscription::none()
         };
+        // Walking keys while exploring the palace on foot: presses only when no text box
+        // took them, releases always (so a key let go while typing never stays held).
+        let on_foot = if self.workspace_open && self.palace_shown && self.palace.exploring() {
+            iced::event::listen_with(|event, status, _| match event {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key, modifiers, ..
+                }) if status == iced::event::Status::Ignored
+                    && !(modifiers.command() || modifiers.control() || modifiers.alt()) =>
+                {
+                    palace_view::explore_key(&key, true).map(Message::Palace)
+                }
+                iced::Event::Keyboard(iced::keyboard::Event::KeyReleased { key, .. }) => {
+                    palace_view::explore_key(&key, false).map(Message::Palace)
+                }
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
         // Objects and quick checks come due as time passes: redraw now and then so the due
         // badges keep up, and check whether a review reminder should go out.
         let now = chat_store::now_secs();
@@ -1623,6 +1642,7 @@ impl App {
             engine,
             anims,
             palace,
+            on_foot,
             due,
             focus,
             videos,
@@ -2478,7 +2498,11 @@ impl App {
                 | Message::AttemptFirst
                 | Message::QueueEdit(_)
         ) || (matches!(message, Message::ToggleChat) && !self.chat_open);
+        let asking = self.palace.walk.is_some();
         self.apply(message);
+        // On foot, a question opened by walking up to an object takes the cursor too.
+        let focus_walk =
+            focus_walk || (self.palace.exploring() && !asking && self.palace.walk.is_some());
         if let Some(id) = self.focus_after.take() {
             return iced::widget::operation::focus(id);
         }
@@ -6418,6 +6442,7 @@ given to the tutor.",
             track_pointer: false,
             frame_part: None,
             camera_move: None,
+            eye: None,
         })
         .width(Length::Fill)
         .height(Length::Fill);

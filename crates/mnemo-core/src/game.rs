@@ -343,7 +343,8 @@ impl Quest {
             .iter()
             .filter(|a| match self {
                 Quest::Review3 => {
-                    matches!(a.kind, Kind::Review | Kind::Proof)
+                    // A palace object recalled is an answer from memory too.
+                    matches!(a.kind, Kind::Review | Kind::Proof | Kind::Walk)
                         || (a.kind == Kind::Effort && a.why.contains("from memory"))
                 }
                 Quest::ExplainOne => matches!(a.kind, Kind::TeachBack | Kind::Recall),

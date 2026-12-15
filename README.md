@@ -23,6 +23,14 @@ remembering, never time spent or clicks:
 - **Badges** for learning milestones (first right answer, first solid idea, three solid
   teach-backs, a week's streak…), and **Recent XP** with the reason for each award.
 
+- **Explore the memory palace on foot.** Press **Explore on foot** under the palace to
+  walk through your houses in first person: W A S D or the arrow keys walk, dragging
+  looks around, Page Up and Page Down take the stairs, Esc leaves. Walls stop you,
+  doorways let you through. Titles stay hidden: walk up to an object and press **E** (or
+  click it) to be asked what it stands for, then see the lesson and mark yourself, just
+  as on a guided walk. Each object recalled is scheduled for its next review, earns XP
+  and counts towards the "from memory" quest.
+
 There is no leaderboard and nothing to buy: the research review in `docs/research` found
 that points as the main driver and comparison with others can lower interest. The ledger
 is `~/Mnemo/Learner/game.json`; on first run it is worked out from the learning already

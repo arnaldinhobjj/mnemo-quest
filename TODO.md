@@ -12,6 +12,12 @@ Working list of everything still to build or check. Sections follow the mileston
 - [ ] A moment of celebration in the chat when XP is earned or a level is reached (today
       it shows only in Activity and the Quest tab).
 - [ ] Skill tree: click an idea to open its lesson or start a refresher.
+- [x] Explore the memory palace on foot (`mnemo_3d::explore`, `templates::palace_plan`,
+      `palace_view::Explore`): walls, doorways, stairs, recall an object by walking up to it.
+- [ ] On foot: real staircases instead of Page Up / Page Down, footsteps, a map of the
+      houses, and markers over objects that are due.
+- [ ] On foot: check the feel on a real Mac (walking and turning speed, mouse look);
+      only tried under a slow software renderer so far.
 - [ ] Memory palace rooms as unlocks.
 - [ ] "Game first" ideas held for later: a world map of topics, boss quizzes, lives.
 - [ ] The time zone is read once at start (`date +%z`): a trip or a clock change needs a

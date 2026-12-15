@@ -3,6 +3,7 @@
 //! all of it is unit-testable headless; `mnemo-app` renders it with wgpu.
 
 pub mod camera;
+pub mod explore;
 pub mod gltf_load;
 pub mod library;
 pub mod mesh;

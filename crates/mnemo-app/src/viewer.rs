@@ -61,6 +61,9 @@ pub struct Viewer {
     /// A camera move under way from another framing to this one (`frame_part` at the
     /// move's end angles). `yaw` and `pitch` above are the move's current angles.
     pub camera_move: Option<CameraMove>,
+    /// Look through this camera instead of framing anything (walking through the scene
+    /// in first person).
+    pub eye: Option<OrbitCamera>,
 }
 
 /// A glide from one framing to another. Both ends are framed once, at their own angles,
@@ -94,6 +97,9 @@ pub struct ViewerState {
 impl Viewer {
     /// The camera for a view of this size (the fit depends on its aspect ratio).
     pub fn camera(&self, bounds: Rectangle) -> OrbitCamera {
+        if let Some(eye) = self.eye {
+            return eye;
+        }
         let Some(m) = self.camera_move else {
             return self.framed(self.frame_part, (self.yaw, self.pitch, self.zoom), bounds);
         };

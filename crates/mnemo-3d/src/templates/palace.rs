@@ -1876,6 +1876,154 @@ pub fn item_view(i: usize) -> (f32, f32) {
     (yaw, if row == 0 { 0.5 } else { 1.15 })
 }
 
+// ---------------------------------------------------------------------------------------
+// The floor plan, for walking through the palace on foot
+
+/// A box on the floor (x and z ranges) that blocks the way: a wall, or a low divider
+/// beside a doorway.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Block {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+}
+
+/// Where an object stands, to walk round it and up to it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stand {
+    pub house: usize,
+    pub item: usize,
+    /// Centre on the floor (x, z).
+    pub at: [f32; 2],
+}
+
+/// One floor of one house: its rooms (x and z ranges), what blocks the way, and the
+/// objects standing on it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FloorPlan {
+    /// Height of the walking surface.
+    pub y: f32,
+    pub rooms: Vec<Block>,
+    pub blocks: Vec<Block>,
+    pub stands: Vec<Stand>,
+}
+
+/// One house as walked: its footprint and floors, ground floor first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HousePlan {
+    /// The footprint on the ground (x and z ranges).
+    pub footprint: Block,
+    pub floors: Vec<FloorPlan>,
+    /// A spot on the path in front of the door, facing the house.
+    pub door: [f32; 2],
+}
+
+/// The palace as walked: every house, and how far the lawns go.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PalacePlan {
+    pub houses: Vec<HousePlan>,
+    /// The ground one can walk on (x and z ranges).
+    pub ground: Block,
+}
+
+/// Radius an object takes on the floor when walking round it. Smaller than its slot, so
+/// the way between two objects by the side walls stays open.
+pub const STAND_RADIUS: f32 = 5.0;
+/// Eye height of the walker above the floor (1.6 m).
+pub const EYE_HEIGHT: f32 = 16.0;
+
+/// The floor plan of the scene [`palace`] builds from the same houses: same positions,
+/// walls and doorways.
+pub fn palace_plan(houses: &[PalaceHouse]) -> PalacePlan {
+    let mut out = Vec::new();
+    let mut x0 = 0.0;
+    let mut deepest: f32 = ROOM;
+    for (h, house) in houses.iter().enumerate() {
+        let rooms = rooms_for(house.objects.len());
+        let n_floors = rooms.div_ceil(ROOMS_PER_FLOOR);
+        let (w, d) = footprint(rooms);
+        deepest = deepest.max(d);
+        let mut floors: Vec<FloorPlan> = (0..n_floors)
+            .map(|f| FloorPlan {
+                y: f as f32 * STOREY + SLAB,
+                ..FloorPlan::default()
+            })
+            .collect();
+        for k in 0..rooms {
+            let c = room_centre(k);
+            let (f, cx, cz) = room_cell(k);
+            let (cxw, czw) = (x0 + c.x, c.z);
+            let half = ROOM / 2.0;
+            let floor = &mut floors[f];
+            floor.rooms.push(Block {
+                min: [cxw - half, czw - half],
+                max: [cxw + half, czw + half],
+            });
+            // Mirrors `room_shapes`: a full wall at the back and on the left of outside
+            // rooms; between two rooms, two low dividers with a doorway in the middle.
+            let behind = cz == 0 && k + 2 < rooms && room_cell(k + 2).0 == f;
+            let back_z = czw - half + WALL / 2.0;
+            if behind {
+                for sx in [-1.0, 1.0] {
+                    let mid = cxw + sx * ROOM * 0.325;
+                    floor.blocks.push(Block {
+                        min: [mid - ROOM * 0.175, back_z - WALL / 2.0],
+                        max: [mid + ROOM * 0.175, back_z + WALL / 2.0],
+                    });
+                }
+            } else {
+                floor.blocks.push(Block {
+                    min: [cxw - half, back_z - WALL / 2.0],
+                    max: [cxw + half, back_z + WALL / 2.0],
+                });
+            }
+            let left_x = cxw - half + WALL / 2.0;
+            if cx == 0 {
+                floor.blocks.push(Block {
+                    min: [left_x - WALL / 2.0, czw - half],
+                    max: [left_x + WALL / 2.0, czw + half],
+                });
+            } else {
+                for sz in [-1.0, 1.0] {
+                    let mid = czw + sz * ROOM * 0.325;
+                    floor.blocks.push(Block {
+                        min: [left_x - WALL / 2.0, mid - ROOM * 0.175],
+                        max: [left_x + WALL / 2.0, mid + ROOM * 0.175],
+                    });
+                }
+            }
+        }
+        for i in 0..house.objects.len() {
+            let k = i / ITEMS_PER_ROOM;
+            let (f, ..) = room_cell(k);
+            let pos = room_centre(k) + slot(i).0;
+            floors[f].stands.push(Stand {
+                house: h,
+                item: i,
+                at: [x0 + pos.x, pos.z],
+            });
+        }
+        out.push(HousePlan {
+            footprint: Block {
+                min: [x0, -d],
+                max: [x0 + w, 0.0],
+            },
+            floors,
+            // In front of the first room, not of the divider between two rooms.
+            door: [x0 + ROOM * 0.5, 19.0],
+        });
+        x0 += w + GAP;
+    }
+    let width = (x0 - GAP).max(ROOM);
+    PalacePlan {
+        houses: out,
+        // The lawns reach 15 to the sides, 23 in front and 11 behind each house.
+        ground: Block {
+            min: [-14.0, -deepest - 10.0],
+            max: [width + 14.0, 22.0],
+        },
+    }
+}
+
 /// Builds the whole palace scene. Returns the spec and, for each part, what it stands for.
 /// With no houses, an empty lot with a sign is returned so the scene is never empty.
 pub fn palace(houses: &[PalaceHouse]) -> (AssemblySpec, Vec<PalacePick>) {
@@ -2239,5 +2387,76 @@ mod tests {
         let (spec, picks) = palace(&[]);
         spec.validate().unwrap();
         assert_eq!(picks.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    fn house(n: usize) -> PalaceHouse {
+        PalaceHouse {
+            topic: "T".into(),
+            style: 0,
+            objects: (0..n)
+                .map(|i| PalaceObject {
+                    title: format!("o{i}"),
+                    base: "bed".into(),
+                    covering: None,
+                    on_top: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_plan_follows_the_houses() {
+        // 17 objects: five rooms, so a second floor with one room; then a one-room house.
+        let plan = palace_plan(&[house(17), house(2)]);
+        assert_eq!(plan.houses.len(), 2);
+        let big = &plan.houses[0];
+        assert_eq!(big.floors.len(), 2);
+        assert_eq!(big.floors[0].rooms.len(), 4);
+        assert_eq!(big.floors[1].rooms.len(), 1);
+        assert_eq!(big.floors[0].stands.len(), 16);
+        assert_eq!(big.floors[1].stands[0].item, 16);
+        assert!((big.floors[1].y - (STOREY + SLAB)).abs() < 1e-4);
+        // The second house starts after the first one's two rooms and the gap.
+        assert_eq!(plan.houses[1].footprint.min[0], 2.0 * ROOM + GAP);
+        // Each object's stand is where the scene puts its part.
+        let (spec, picks) = palace(&[house(17), house(2)]);
+        for floor in plan.houses.iter().flat_map(|h| &h.floors) {
+            for s in &floor.stands {
+                let part = picks
+                    .iter()
+                    .position(|p| {
+                        *p == PalacePick::Item {
+                            house: s.house,
+                            item: s.item,
+                        }
+                    })
+                    .unwrap();
+                let at = spec.parts[part].position;
+                assert!((at[0] - s.at[0]).abs() < 1e-3 && (at[2] - s.at[1]).abs() < 1e-3);
+                assert!((at[1] - floor.y).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn rooms_side_by_side_share_a_doorway() {
+        let plan = palace_plan(&[house(8)]);
+        let floor = &plan.houses[0].floors[0];
+        // The right room's left side: two dividers, with the middle open.
+        let dividers: Vec<&Block> = floor
+            .blocks
+            .iter()
+            .filter(|b| (b.min[0] - ROOM).abs() < 1.0 && b.max[0] - b.min[0] < 2.0)
+            .collect();
+        assert_eq!(dividers.len(), 2);
+        let mid = -ROOM / 2.0;
+        assert!(dividers
+            .iter()
+            .all(|b| b.max[1] < mid - 5.0 || b.min[1] > mid + 5.0));
     }
 }

@@ -199,6 +199,11 @@ Functions in code meant to be reused:
   plain messages), `App::record_diagnosis` tells Claude how each answer went, and the
   lesson's teaching block carries `start` (`Note::start`: `basics`, `gaps`, `ahead`), shown
   on the teaching line and in Activity. Not evidence, not kept for reviews.
+- `mnemo_3d::explore` (`Walker`, `Stride`) and `templates::palace_plan` (`PalacePlan`:
+  rooms, walls, doorways, object stands per floor): walking the memory palace on foot.
+  `palace_view::Explore` holds the walker; `Viewer::eye` draws through its camera; a
+  question on foot is a one-stop `Walk` (`ask_on_foot`), so marking, scheduling and XP are
+  the walk's. Keep `palace_plan` in step with `room_shapes` when walls or slots change.
 - `mnemo_core::game` (`Game`, `award_for`, `level_of`, `streak`, `todays_quests`, `tree`,
   `badges`) and `mnemo-app`'s `quest_ui.rs`: **Mnemo Quest**, the game layer (the Quest
   tab). XP is paid in `App::record_concept` (marked answers only), `review_answered`

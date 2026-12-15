@@ -36,6 +36,9 @@ read its two tables before adding or changing a way Mnemo teaches).
   (XP, levels, streak, quests, badges, skill tree) and `mnemo-app`'s `quest_ui.rs` (the
   sidebar's **Quest** tab). XP is paid only for marked answers, cards and palace walks:
   never for reading, time spent or "I get it", and no leaderboards.
+- Walking the memory palace on foot: `mnemo_3d::explore` (the walker and its camera) over
+  `templates::palace_plan` (walls, doorways, stands), shown by `palace_view::Explore`. A
+  question on foot is a one-stop walk. Keep the plan in step with `room_shapes`.
 - `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
   C++ compiler to build): the model list, the one-time model download, audio conversion and
   `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through

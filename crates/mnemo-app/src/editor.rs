@@ -845,6 +845,7 @@ impl Editor {
                 track_pointer: false,
                 frame_part: None,
                 camera_move: None,
+                eye: None,
             })
             .width(Length::Fill)
             .height(Length::Fill);

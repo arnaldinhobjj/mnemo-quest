@@ -518,6 +518,19 @@ goes to the Quiz maker. For a mixed team, stop the app, write `Settings/anthropi
 set to Local AI marked "Not connected: the chat's AI steps in". With the 3D workspace
 open the card's seat rows drop their descriptions and still fit.
 
+## Exploring the palace on foot
+
+With a palace on screen (`mnemo_palace`), **Explore on foot** is in the controls under the
+view (about 991, 833 in the workspace). Click the view once so no text box has the keys,
+then hold a key with `xdotool keydown w; sleep 6; xdotool keyup w` (after
+`xdotool windowfocus --sync "$(mnemo_window)"`). The software renderer draws about five
+frames a second and the first frame after a rest takes about a second, so a hold under
+two seconds may not move at all: hold for several seconds and compare screenshots. `e`
+asks about the object in reach (its outline and the prompt at the bottom show which);
+the answer box then has focus, so `xdotool type`, `Return` to reveal, and the grade
+buttons are in the card at the top right. **Upstairs** / **Downstairs** show at the bottom
+left inside a house with more than one floor (18 objects make a second floor).
+
 ## Workflow
 
 1. Make the change and build (`mnemo_start` builds).
