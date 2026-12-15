@@ -1,0 +1,36 @@
+[package]
+name = "mnemo-voice"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["whisper", "speech"]
+# The Whisper engine itself (whisper.cpp, compiled in). Off, the crate still builds and
+# everything but `transcribe` works, for machines without a C++ toolchain.
+whisper = ["dep:whisper-rs"]
+# Speaking aloud and hearing when the learner stops (sherpa-onnx: the Supertonic voice,
+# Silero voice activity detection). Its build downloads sherpa-onnx's prebuilt shared
+# libraries from GitHub and puts them beside the built program; `SHERPA_ONNX_ARCHIVE_DIR`
+# points it at a folder holding the archive instead (see AGENTS.md). Off, everything but
+# the voices and the detector works.
+speech = ["dep:sherpa-onnx"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs"] }
+sha1 = "0.10"
+whisper-rs = { version = "0.16", optional = true }
+# 2.0 or later: earlier releases build in espeak-ng, which is GPL (2.0 dropped it, and
+# Supertonic needs no phonemizer). Pinned because the libraries it downloads must match.
+# Linked as shared libraries: linked statically, onnxruntime's C++
+# (built by another compiler) and whisper.cpp's share template code that doesn't match, and
+# loading a voice crashed (seen on Linux, 2026-12-11).
+sherpa-onnx = { version = "=2.0.4", optional = true, default-features = false, features = ["shared"] }
+bzip2 = "0.4"
+tar = "0.4"
+
+# On a Mac, Whisper runs on the GPU through Metal.
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", optional = true, features = ["metal"] }
