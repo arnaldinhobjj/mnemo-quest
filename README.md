@@ -32,6 +32,10 @@ remembering, never time spent or clicks:
   and counts towards the "from memory" quest. The frame rate of the last stretch walked
   shows next to **Leave**; if it falls under 60 the moving view is drawn with less
   detail until it holds, and it is sharp again whenever you stand still.
+- **Palace objects made in Blender.** The furniture and the things on top of it are
+  Blender models (`scripts/blender/palace_items.blend`, built by
+  `scripts/blender/build_palace_items.py`), each exported at three levels of detail: the
+  full one up close, simpler ones across a room or a garden.
 
 There is no leaderboard and nothing to buy: the research review in `docs/research` found
 that points as the main driver and comparison with others can lower interest. The ledger

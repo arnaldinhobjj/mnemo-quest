@@ -34,12 +34,14 @@ fn main() {
     );
 
     let houses = templates::demo_houses();
-    let scene = Scene::from_spec(&templates::palace(&houses).0);
+    let scene = Scene::from_spec_detailed(&templates::palace(&houses).0);
     let plan = templates::palace_plan(&houses);
     println!(
-        "scene: {} parts, {} triangles, view {w}x{h} drawn at {}x{}",
+        "scene: {} parts, {} triangles ({} and {} at the simpler levels), view {w}x{h} drawn at {}x{}",
         scene.parts.len(),
         scene.triangle_count(),
+        scene.triangle_count_at(1),
+        scene.triangle_count_at(2),
         drawn_at.0,
         drawn_at.1
     );
@@ -79,7 +81,7 @@ fn main() {
     let mut walker = Walker::at_door(&plan, 0);
     let aspect = w as f32 / h as f32;
     let (mut cpu, mut gpu) = (Duration::ZERO, Duration::ZERO);
-    let (mut worst, mut drawn) = (Duration::ZERO, 0usize);
+    let (mut worst, mut drawn, mut triangles) = (Duration::ZERO, 0usize, 0usize);
     // The first frame pays for pipeline warm-up: it is drawn but not counted.
     for i in 0..=frames {
         let start = Instant::now();
@@ -131,6 +133,7 @@ fn main() {
             gpu += whole - prepared;
             worst = worst.max(whole);
             drawn += renderer.drawn();
+            triangles += renderer.triangles();
         }
         if let Some(out) = out.as_deref().filter(|_| i == 0 || i == frames) {
             save(
@@ -151,8 +154,9 @@ fn main() {
         worst.as_secs_f64() * 1000.0
     );
     println!(
-        "draw calls per frame: {:.0}; frames per second here: {:.1}",
+        "draw calls per frame: {:.0}; triangles per frame: {:.0}; frames per second here: {:.1}",
         drawn as f64 / n,
+        triangles as f64 / n,
         n / (cpu + gpu).as_secs_f64()
     );
 }

@@ -18,8 +18,7 @@
 
 use glam::{Vec2, Vec3};
 
-use super::{bezier, bx, cyl, extrude, lathe, painted, rbox, ring_xz, tube, PartBuilder};
-use crate::mesh::rounded_rect;
+use super::{bezier, bx, extrude, painted, rbox, tube, PartBuilder};
 use crate::spec::{AssemblySpec, Finish, Material, PartSpec, Shape, SubShape};
 
 // ---------------------------------------------------------------------------------------
@@ -187,13 +186,8 @@ fn footprint(rooms: usize) -> (f32, f32) {
 // Colours
 
 type Rgb = [f32; 3];
-const WOOD: Rgb = [0.56, 0.37, 0.22];
 const DARK_WOOD: Rgb = [0.3, 0.18, 0.1];
 const ENAMEL: Rgb = [0.93, 0.93, 0.9];
-const LINEN: Rgb = [0.95, 0.94, 0.9];
-const STEEL: Rgb = [0.72, 0.73, 0.75];
-const BLACK: Rgb = [0.06, 0.06, 0.07];
-const BRASS: Rgb = [0.86, 0.66, 0.26];
 
 fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
@@ -215,20 +209,58 @@ fn unit(h: u32, i: u32) -> f32 {
     (x % 10_000) as f32 / 10_000.0
 }
 
-fn sphere(r: f32) -> Shape {
-    Shape::Sphere { radius: r }
-}
-fn torus(major: f32, minor: f32) -> Shape {
-    Shape::Torus {
-        major_radius: major,
-        minor_radius: minor,
-    }
-}
-fn cone(r: f32, h: f32) -> Shape {
-    lathe(&[[0.0, 0.0], [r, 0.0], [0.0, h]], 28)
+/// Segments around a round shape of radius `r`: as many as its size in a room deserves (a
+/// drip gets 14, a dome 36), instead of the same count for a pea and a roof. Fourteen is
+/// the fewest that still shade as a smooth curve.
+fn around(r: f32) -> u32 {
+    ((14.0 * r.max(0.0).sqrt()).round() as u32).clamp(14, 36)
 }
 
-const ALONG_X: [f32; 3] = [0.0, 0.0, -90.0];
+fn sphere(r: f32) -> Shape {
+    let n = around(r);
+    let rings = n / 2;
+    Shape::Lathe {
+        profile: (0..=rings)
+            .map(|i| {
+                let t = i as f32 / rings as f32 * std::f32::consts::PI;
+                // Exactly on the axis at both poles.
+                let out = if i == 0 || i == rings { 0.0 } else { t.sin() };
+                [r * out, -r * t.cos()]
+            })
+            .collect(),
+        segments: n,
+    }
+}
+
+fn torus(major: f32, minor: f32) -> Shape {
+    let n = around(major) + 8;
+    Shape::Tube {
+        path: (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                [a.cos() * major, 0.0, a.sin() * major]
+            })
+            .collect(),
+        radius: minor,
+        sides: around(minor).min(16),
+        closed: true,
+    }
+}
+
+fn cyl(radius: f32, height: f32) -> Shape {
+    Shape::Cylinder {
+        radius,
+        height,
+        segments: around(radius),
+    }
+}
+
+/// A lathe with at most `segments` around, fewer when it is small.
+fn lathe(profile: &[[f32; 2]], segments: u32) -> Shape {
+    let widest = profile.iter().map(|p| p[0]).fold(0.0, f32::max);
+    super::lathe(profile, segments.min(around(widest)))
+}
+
 const ALONG_Z: [f32; 3] = [90.0, 0.0, 0.0];
 const UP: [f32; 3] = [0.0; 3];
 
@@ -252,377 +284,31 @@ struct Built {
     size: Vec2,
 }
 
-fn turned_leg(h: f32, r: f32) -> Shape {
-    lathe(
-        &[
-            [0.0, 0.0],
-            [r * 0.7, 0.0],
-            [r * 0.8, h * 0.15],
-            [r, h * 0.3],
-            [r * 0.6, h * 0.55],
-            [r * 0.9, h * 0.8],
-            [r * 0.9, h],
-            [0.0, h],
-        ],
-        18,
-    )
+/// A piece made in Blender (`crate::assets`), standing on the origin at its own size.
+fn piece_shape(piece: &crate::assets::Piece) -> SubShape {
+    SubShape {
+        shape: Shape::Asset {
+            name: piece.model_name().to_string(),
+            scale: 1.0,
+        },
+        position: [0.0; 3],
+        rotation_deg: UP,
+        color: None,
+    }
 }
 
+/// A piece of furniture: its Blender model, and what the manifest says about its top.
 fn base(name: &str) -> Built {
-    let mut s = Vec::new();
-    let mut add = |shape: Shape, pos: [f32; 3], rot: [f32; 3], c: Rgb| {
-        s.push(painted(shape, pos, rot, c));
-    };
-    let (top, size) = match name {
-        "sofa" | "armchair" => {
-            let w = if name == "sofa" { 18.0 } else { 9.0 };
-            let fabric = if name == "sofa" {
-                rgb(58, 96, 140)
-            } else {
-                rgb(150, 70, 60)
-            };
-            add(rbox([w, 3.0, 8.0], 0.8), p(0.0, 2.5, 0.0), UP, fabric);
-            let seats = if name == "sofa" { 3 } else { 1 };
-            let sw = (w - 3.6) / seats as f32;
-            for i in 0..seats {
-                let x = -w / 2.0 + 1.8 + sw * (i as f32 + 0.5);
-                add(rbox([sw - 0.3, 1.8, 6.2], 0.7), p(x, 4.9, 0.8), UP, fabric);
-                add(rbox([sw - 0.4, 5.0, 1.8], 0.8), p(x, 7.0, -2.9), UP, fabric);
-            }
-            add(rbox([w, 6.5, 2.0], 0.9), p(0.0, 6.0, -3.5), UP, fabric);
-            for sx in [-1.0, 1.0] {
-                add(
-                    rbox([1.8, 5.5, 8.0], 0.8),
-                    p(sx * (w / 2.0 - 0.9), 4.5, 0.0),
-                    UP,
-                    fabric,
-                );
-                for sz in [-1.0, 1.0] {
-                    add(
-                        turned_leg(1.0, 0.45),
-                        p(sx * (w / 2.0 - 1.0), 0.0, sz * 3.2),
-                        UP,
-                        DARK_WOOD,
-                    );
-                }
-            }
-            (
-                Top {
-                    y: 5.8,
-                    half: Vec2::new(w / 2.0 - 2.0, 3.0),
-                },
-                Vec2::new(w, 8.0),
-            )
-        }
-        "table" => {
-            add(rbox([16.0, 0.8, 10.0], 0.35), p(0.0, 7.4, 0.0), UP, WOOD);
-            add(rbox([14.6, 1.0, 8.6], 0.2), p(0.0, 6.6, 0.0), UP, DARK_WOOD);
-            for sx in [-1.0, 1.0] {
-                for sz in [-1.0, 1.0] {
-                    add(turned_leg(7.0, 0.55), p(sx * 6.8, 0.0, sz * 3.8), UP, WOOD);
-                }
-            }
-            (
-                Top {
-                    y: 7.8,
-                    half: Vec2::new(7.6, 4.6),
-                },
-                Vec2::new(16.0, 10.0),
-            )
-        }
-        "bathtub" => {
-            let outer = rounded_rect(16.0, 8.0, 3.5, 6);
-            let inner = rounded_rect(14.4, 6.4, 2.8, 6);
-            add(
-                extrude(ring_xz(&outer), vec![ring_xz(&inner)], 4.6),
-                p(0.0, 3.5, 0.0),
-                UP,
-                ENAMEL,
-            );
-            add(rbox([16.0, 1.4, 8.0], 3.5), p(0.0, 1.6, 0.0), UP, ENAMEL);
-            for sx in [-1.0, 1.0] {
-                for sz in [-1.0, 1.0] {
-                    // Claw feet.
-                    add(sphere(0.8), p(sx * 6.2, 0.7, sz * 2.6), UP, BRASS);
-                }
-            }
-            add(
-                tube(
-                    &bezier(
-                        Vec3::new(-7.6, 5.8, 0.0),
-                        Vec3::new(-7.6, 8.5, 0.0),
-                        Vec3::new(-6.0, 8.5, 0.0),
-                        Vec3::new(-5.8, 7.0, 0.0),
-                        10,
-                    ),
-                    0.35,
-                    12,
-                ),
-                UP,
-                UP,
-                STEEL,
-            );
-            (
-                Top {
-                    y: 5.6,
-                    half: Vec2::new(7.0, 3.0),
-                },
-                Vec2::new(16.0, 8.0),
-            )
-        }
-        "fridge" => {
-            add(rbox([8.0, 17.0, 7.0], 0.8), p(0.0, 9.0, 0.0), UP, ENAMEL);
-            add(
-                bx([7.9, 0.15, 7.05]),
-                p(0.0, 12.0, 0.05),
-                UP,
-                rgb(170, 170, 168),
-            );
-            for (y, h) in [(14.5, 3.5), (6.5, 6.0)] {
-                add(
-                    tube(
-                        &[
-                            Vec3::new(3.0, y - h / 2.0, 3.6),
-                            Vec3::new(3.0, y + h / 2.0, 3.6),
-                        ],
-                        0.25,
-                        10,
-                    ),
-                    UP,
-                    UP,
-                    STEEL,
-                );
-            }
-            add(rbox([8.2, 0.5, 7.2], 0.2), p(0.0, 0.25, 0.0), UP, BLACK);
-            (
-                Top {
-                    y: 17.5,
-                    half: Vec2::new(3.8, 3.3),
-                },
-                Vec2::new(8.0, 7.0),
-            )
-        }
-        "piano" => {
-            let lacquer = rgb(25, 22, 24);
-            add(rbox([14.0, 11.0, 5.0], 0.4), p(0.0, 7.5, -1.0), UP, lacquer);
-            add(rbox([14.4, 0.6, 5.4], 0.2), p(0.0, 13.2, -1.0), UP, lacquer);
-            add(rbox([13.0, 1.0, 3.2], 0.2), p(0.0, 6.5, 2.6), UP, lacquer);
-            add(bx([12.4, 0.4, 2.2]), p(0.0, 7.15, 2.9), UP, ENAMEL);
-            for k in 0..17 {
-                if matches!(k % 7, 2 | 6) {
-                    continue;
-                }
-                let x = -5.8 + k as f32 * 0.72;
-                add(bx([0.38, 0.35, 1.3]), p(x, 7.5, 2.3), UP, BLACK);
-            }
-            for sx in [-1.0, 1.0] {
-                add(
-                    rbox([0.8, 6.5, 4.0], 0.2),
-                    p(sx * 6.4, 3.25, 2.4),
-                    UP,
-                    lacquer,
-                );
-            }
-            add(rbox([14.0, 2.0, 5.0], 0.3), p(0.0, 1.0, -1.0), UP, lacquer);
-            (
-                Top {
-                    y: 13.5,
-                    half: Vec2::new(6.8, 2.3),
-                },
-                Vec2::new(14.0, 7.0),
-            )
-        }
-        "bookshelf" => {
-            for sx in [-1.0, 1.0] {
-                add(bx([0.8, 18.0, 4.0]), p(sx * 4.6, 9.0, 0.0), UP, WOOD);
-            }
-            add(bx([10.0, 18.0, 0.4]), p(0.0, 9.0, -1.8), UP, DARK_WOOD);
-            let spines = [
-                rgb(160, 50, 45),
-                rgb(40, 90, 140),
-                rgb(220, 180, 60),
-                rgb(60, 120, 70),
-                rgb(110, 60, 130),
-                rgb(230, 230, 220),
-            ];
-            for shelf in 0..5 {
-                let y = 0.4 + shelf as f32 * 4.3;
-                add(bx([10.0, 0.7, 4.0]), p(0.0, y, 0.0), UP, WOOD);
-                if shelf == 4 {
-                    break;
-                }
-                let mut x = -4.0;
-                let mut i = shelf * 5;
-                while x < 3.6 {
-                    let w = 0.6 + (i % 3) as f32 * 0.15;
-                    let h = 2.6 + (i % 4) as f32 * 0.25;
-                    add(
-                        bx([w, h, 3.0]),
-                        p(x + w / 2.0, y + 0.35 + h / 2.0, 0.2),
-                        UP,
-                        spines[i % spines.len()],
-                    );
-                    x += w + 0.08;
-                    i += 1;
-                }
-            }
-            (
-                Top {
-                    y: 17.6,
-                    half: Vec2::new(4.6, 1.8),
-                },
-                Vec2::new(10.0, 4.0),
-            )
-        }
-        "wardrobe" => {
-            let paint = rgb(120, 160, 150);
-            add(rbox([12.0, 19.0, 6.0], 0.4), p(0.0, 10.5, 0.0), UP, paint);
-            add(rbox([12.8, 0.8, 6.8], 0.3), p(0.0, 20.2, 0.0), UP, WOOD);
-            add(rbox([12.4, 1.0, 6.4], 0.3), p(0.0, 0.5, 0.0), UP, WOOD);
-            add(bx([0.12, 17.0, 0.1]), p(0.0, 10.5, 3.02), UP, DARK_WOOD);
-            for sx in [-1.0, 1.0] {
-                add(
-                    rbox([4.6, 14.0, 0.3], 0.2),
-                    p(sx * 3.0, 11.0, 3.05),
-                    UP,
-                    rgb(140, 180, 170),
-                );
-                add(sphere(0.35), p(sx * 0.6, 11.0, 3.35), UP, BRASS);
-            }
-            (
-                Top {
-                    y: 20.6,
-                    half: Vec2::new(6.0, 3.0),
-                },
-                Vec2::new(12.0, 6.0),
-            )
-        }
-        "stove" => {
-            add(rbox([8.0, 8.6, 7.0], 0.5), p(0.0, 4.3, 0.0), UP, ENAMEL);
-            add(rbox([6.0, 3.8, 0.3], 0.4), p(0.0, 3.8, 3.5), UP, BLACK);
-            add(
-                tube(
-                    &[Vec3::new(-2.6, 6.4, 3.9), Vec3::new(2.6, 6.4, 3.9)],
-                    0.22,
-                    10,
-                ),
-                UP,
-                UP,
-                STEEL,
-            );
-            for (i, x) in [-2.4, -0.8, 0.8, 2.4].into_iter().enumerate() {
-                add(cyl(0.4, 0.6), p(x, 7.6, 3.6), ALONG_Z, BLACK);
-                let _ = i;
-            }
-            for sx in [-1.0, 1.0] {
-                for sz in [-1.0, 1.0] {
-                    add(torus(1.1, 0.18), p(sx * 1.9, 8.7, sz * 1.6), UP, BLACK);
-                }
-            }
-            (
-                Top {
-                    y: 8.7,
-                    half: Vec2::new(3.8, 3.3),
-                },
-                Vec2::new(8.0, 7.0),
-            )
-        }
-        "toilet" => {
-            add(
-                lathe(
-                    &[
-                        [0.0, 0.0],
-                        [1.6, 0.0],
-                        [1.4, 1.5],
-                        [2.0, 3.0],
-                        [2.7, 4.6],
-                        [2.6, 4.9],
-                        [0.0, 4.9],
-                    ],
-                    32,
-                ),
-                p(0.0, 0.0, 0.8),
-                UP,
-                ENAMEL,
-            );
-            add(torus(2.2, 0.35), p(0.0, 5.1, 0.8), UP, ENAMEL);
-            add(rbox([6.0, 5.5, 2.4], 0.5), p(0.0, 7.0, -2.6), UP, ENAMEL);
-            add(rbox([6.4, 0.6, 2.8], 0.3), p(0.0, 10.0, -2.6), UP, ENAMEL);
-            add(cyl(0.3, 0.6), p(2.2, 9.2, -1.3), ALONG_Z, STEEL);
-            (
-                Top {
-                    y: 10.3,
-                    half: Vec2::new(3.0, 1.3),
-                },
-                Vec2::new(6.4, 7.0),
-            )
-        }
-        "grandfather clock" => {
-            add(rbox([4.6, 15.0, 3.0], 0.3), p(0.0, 8.5, 0.0), UP, WOOD);
-            add(rbox([5.6, 1.0, 3.8], 0.3), p(0.0, 0.5, 0.0), UP, DARK_WOOD);
-            add(rbox([5.6, 5.0, 3.6], 0.5), p(0.0, 18.5, 0.0), UP, WOOD);
-            add(cyl(2.0, 0.3), p(0.0, 18.5, 1.9), ALONG_Z, ENAMEL);
-            add(torus(2.0, 0.2), p(0.0, 18.5, 1.95), ALONG_Z, BRASS);
-            add(bx([0.2, 1.6, 0.1]), p(0.0, 19.2, 2.1), UP, BLACK);
-            add(bx([1.2, 0.2, 0.1]), p(0.5, 18.5, 2.1), UP, BLACK);
-            add(bx([2.6, 9.0, 0.2]), p(0.0, 9.5, 1.5), UP, rgb(60, 40, 30));
-            add(cyl(0.12, 6.0), p(0.0, 10.5, 1.65), UP, BRASS);
-            add(cyl(0.9, 0.2), p(0.0, 7.4, 1.7), ALONG_Z, BRASS);
-            add(
-                lathe(&[[0.0, 0.0], [2.8, 0.0], [0.0, 1.6]], 4),
-                p(0.0, 21.0, 0.0),
-                UP,
-                DARK_WOOD,
-            );
-            (
-                Top {
-                    y: 22.3,
-                    half: Vec2::new(1.6, 1.4),
-                },
-                Vec2::new(5.6, 3.8),
-            )
-        }
-        // "bed", and the fallback for anything unknown.
-        _ => {
-            add(rbox([20.0, 2.4, 14.0], 0.5), p(0.0, 2.6, 0.0), UP, WOOD);
-            add(rbox([19.4, 2.6, 13.4], 1.0), p(0.0, 5.0, 0.0), UP, LINEN);
-            add(
-                rbox([11.0, 0.8, 13.8], 0.4),
-                p(3.8, 6.4, 0.0),
-                UP,
-                rgb(200, 80, 90),
-            );
-            add(rbox([1.0, 9.0, 14.4], 0.5), p(-10.2, 6.0, 0.0), UP, WOOD);
-            add(rbox([1.0, 5.0, 14.4], 0.5), p(10.2, 4.0, 0.0), UP, WOOD);
-            for sz in [-1.0, 1.0] {
-                add(
-                    rbox([3.6, 1.4, 5.0], 0.7),
-                    p(-7.4, 6.8, sz * 3.2),
-                    UP,
-                    LINEN,
-                );
-                for sx in [-1.0, 1.0] {
-                    add(
-                        turned_leg(1.5, 0.6),
-                        p(sx * 9.4, 0.0, sz * 6.4),
-                        UP,
-                        DARK_WOOD,
-                    );
-                }
-            }
-            (
-                Top {
-                    y: 6.8,
-                    half: Vec2::new(9.0, 6.4),
-                },
-                Vec2::new(21.0, 14.4),
-            )
-        }
-    };
+    let piece = crate::assets::piece("base", name)
+        .or_else(|| crate::assets::piece("base", "bed"))
+        .expect("the bed is always built in");
     Built {
-        shapes: s,
-        top,
-        size,
+        shapes: vec![piece_shape(piece)],
+        top: Top {
+            y: piece.top_y,
+            half: Vec2::from(piece.top_half),
+        },
+        size: Vec2::from(piece.size),
     }
 }
 
@@ -814,505 +500,12 @@ fn covering_shapes(name: &str, top: &Top, seed: u32) -> (Vec<SubShape>, f32) {
 // Things on top. Built at their natural size with the origin under their centre, then
 // scaled to `TOPPER_HEIGHT`.
 
+/// A thing that sits on top: its Blender model and its height.
 fn topper(name: &str) -> (Vec<SubShape>, f32) {
-    let mut s = Vec::new();
-    let mut add = |shape: Shape, pos: [f32; 3], rot: [f32; 3], c: Rgb| {
-        s.push(painted(shape, pos, rot, c));
-    };
-    let height = match name {
-        "rubber duck" => {
-            let yellow = rgb(250, 205, 30);
-            add(
-                lathe(
-                    &[
-                        [0.0, 0.0],
-                        [1.6, 0.0],
-                        [2.4, 0.8],
-                        [2.5, 1.6],
-                        [2.0, 2.4],
-                        [0.0, 2.6],
-                    ],
-                    28,
-                ),
-                p(0.0, 0.0, 0.0),
-                UP,
-                yellow,
-            );
-            add(sphere(1.4), p(0.0, 3.4, 0.8), UP, yellow);
-            add(cone(0.6, 1.3), p(0.0, 3.2, 2.0), ALONG_Z, rgb(240, 120, 20));
-            for sx in [-1.0, 1.0] {
-                add(sphere(0.22), p(sx * 0.55, 3.8, 2.0), UP, BLACK);
-            }
-            add(
-                cone(0.9, 1.4),
-                p(0.0, 1.6, -2.0),
-                [-120.0, 0.0, 0.0],
-                yellow,
-            );
-            4.8
-        }
-        "trumpet" => {
-            add(
-                lathe(
-                    &[
-                        [0.25, 0.0],
-                        [0.3, 3.0],
-                        [0.45, 4.2],
-                        [0.9, 5.0],
-                        [1.7, 5.4],
-                        [1.6, 5.45],
-                        [0.2, 0.0],
-                    ],
-                    28,
-                ),
-                p(-2.2, 1.6, 0.0),
-                ALONG_X,
-                BRASS,
-            );
-            add(torus(0.9, 0.22), p(-0.4, 1.6, -0.9), ALONG_Z, BRASS);
-            for k in 0..3 {
-                add(cyl(0.3, 2.0), p(-0.8 + k as f32 * 0.7, 2.3, 0.0), UP, BRASS);
-                add(
-                    cyl(0.38, 0.3),
-                    p(-0.8 + k as f32 * 0.7, 3.4, 0.0),
-                    UP,
-                    ENAMEL,
-                );
-            }
-            add(
-                lathe(&[[0.0, 0.0], [0.45, 0.0], [0.3, 0.8], [0.0, 0.9]], 16),
-                p(-3.0, 1.6, 0.0),
-                [0.0, 0.0, 90.0],
-                STEEL,
-            );
-            3.6
-        }
-        "lightbulb" => {
-            add(
-                lathe(
-                    &[
-                        [0.9, 0.0],
-                        [1.0, 1.2],
-                        [1.6, 2.4],
-                        [2.2, 3.6],
-                        [2.0, 4.6],
-                        [1.2, 5.3],
-                        [0.0, 5.5],
-                    ],
-                    32,
-                ),
-                p(0.0, 1.6, 0.0),
-                UP,
-                rgb(255, 238, 150),
-            );
-            for k in 0..4 {
-                add(
-                    torus(0.92, 0.14),
-                    p(0.0, 0.3 + k as f32 * 0.38, 0.0),
-                    UP,
-                    STEEL,
-                );
-            }
-            add(cyl(0.88, 1.6), p(0.0, 0.8, 0.0), UP, rgb(160, 162, 165));
-            add(sphere(0.5), p(0.0, 0.0, 0.0), UP, BLACK);
-            7.1
-        }
-        "gear" => {
-            add(
-                Shape::Gear {
-                    teeth: 14,
-                    root_radius: 2.4,
-                    tip_radius: 3.0,
-                    thickness: 1.0,
-                    bore_radius: 0.8,
-                },
-                p(0.0, 3.0, 0.0),
-                ALONG_Z,
-                STEEL,
-            );
-            add(rbox([3.0, 0.6, 2.0], 0.2), p(0.0, 0.3, 0.0), UP, DARK_WOOD);
-            6.0
-        }
-        "magnet" => {
-            let path: Vec<Vec3> = (0..=20)
-                .map(|k| {
-                    let a = std::f32::consts::PI * k as f32 / 20.0;
-                    Vec3::new(-1.8 * a.cos(), 2.0 + 1.8 * a.sin(), 0.0)
-                })
-                .collect();
-            let mut path = path;
-            path.insert(0, Vec3::new(-1.8, 0.6, 0.0));
-            path.push(Vec3::new(1.8, 0.6, 0.0));
-            add(tube(&path, 0.75, 16), UP, UP, rgb(205, 30, 30));
-            for sx in [-1.0, 1.0] {
-                add(cyl(0.78, 1.0), p(sx * 1.8, 0.5, 0.0), UP, STEEL);
-            }
-            4.6
-        }
-        "apple" => {
-            add(
-                lathe(
-                    &[
-                        [0.0, 0.3],
-                        [1.2, 0.0],
-                        [2.4, 0.9],
-                        [2.7, 2.4],
-                        [2.3, 3.8],
-                        [1.0, 4.1],
-                        [0.0, 3.6],
-                    ],
-                    32,
-                ),
-                p(0.0, 0.0, 0.0),
-                UP,
-                rgb(200, 30, 35),
-            );
-            add(
-                cyl(0.15, 1.4),
-                p(0.1, 4.0, 0.0),
-                [0.0, 0.0, -12.0],
-                rgb(90, 60, 30),
-            );
-            add(
-                rbox([1.6, 0.12, 0.8], 0.06),
-                p(0.8, 4.3, 0.0),
-                [0.0, 0.0, 25.0],
-                rgb(60, 150, 50),
-            );
-            4.7
-        }
-        "umbrella" => {
-            add(
-                lathe(
-                    &[[0.0, 0.0], [3.6, 0.0], [3.0, 1.1], [1.8, 2.0], [0.0, 2.4]],
-                    8,
-                ),
-                p(0.0, 4.2, 0.0),
-                UP,
-                rgb(220, 50, 120),
-            );
-            add(cyl(0.12, 6.0), p(0.0, 3.5, 0.0), UP, BLACK);
-            add(sphere(0.25), p(0.0, 6.7, 0.0), UP, BLACK);
-            let hook = bezier(
-                Vec3::new(0.0, 0.6, 0.0),
-                Vec3::new(0.0, -0.3, 0.0),
-                Vec3::new(1.2, -0.3, 0.0),
-                Vec3::new(1.2, 0.5, 0.0),
-                10,
-            );
-            add(tube(&hook, 0.18, 10), UP, UP, DARK_WOOD);
-            6.9
-        }
-        "trophy" => {
-            add(rbox([2.6, 1.0, 2.6], 0.2), p(0.0, 0.5, 0.0), UP, DARK_WOOD);
-            add(
-                lathe(
-                    &[
-                        [0.0, 1.0],
-                        [0.9, 1.0],
-                        [0.3, 1.4],
-                        [0.25, 2.4],
-                        [0.6, 2.7],
-                        [1.6, 3.4],
-                        [2.0, 4.8],
-                        [1.9, 4.9],
-                        [0.0, 4.6],
-                    ],
-                    32,
-                ),
-                UP,
-                UP,
-                rgb(240, 190, 60),
-            );
-            for sx in [-1.0, 1.0] {
-                add(
-                    torus(0.7, 0.16),
-                    p(sx * 2.0, 3.9, 0.0),
-                    ALONG_Z,
-                    rgb(240, 190, 60),
-                );
-            }
-            4.9
-        }
-        "globe" => {
-            add(
-                lathe(
-                    &[
-                        [0.0, 0.0],
-                        [1.6, 0.0],
-                        [1.2, 0.4],
-                        [0.3, 0.8],
-                        [0.3, 1.2],
-                        [0.0, 1.2],
-                    ],
-                    24,
-                ),
-                UP,
-                UP,
-                DARK_WOOD,
-            );
-            add(sphere(2.2), p(0.0, 3.6, 0.0), UP, rgb(50, 110, 190));
-            // Continents.
-            for (x, y, z, r) in [
-                (1.2, 4.6, 1.4, 0.9),
-                (-1.5, 3.3, 1.2, 1.0),
-                (0.3, 2.6, -1.9, 0.8),
-                (1.7, 3.0, -0.8, 0.7),
-            ] {
-                add(sphere(r), p(x * 0.78, y, z * 0.78), UP, rgb(90, 160, 70));
-            }
-            add(torus(2.5, 0.12), p(0.0, 3.6, 0.0), [0.0, 0.0, 70.0], BRASS);
-            5.9
-        }
-        "alarm clock" => {
-            let red = rgb(215, 45, 40);
-            add(cyl(2.0, 1.4), p(0.0, 2.6, 0.0), ALONG_Z, red);
-            add(cyl(1.7, 0.2), p(0.0, 2.6, 0.75), ALONG_Z, ENAMEL);
-            add(bx([0.18, 1.2, 0.1]), p(0.0, 3.0, 0.9), UP, BLACK);
-            add(bx([0.9, 0.18, 0.1]), p(0.4, 2.6, 0.9), UP, BLACK);
-            for sx in [-1.0, 1.0] {
-                add(
-                    lathe(&[[0.0, 0.0], [0.9, 0.0], [0.8, 0.5], [0.0, 0.9]], 20),
-                    p(sx * 1.2, 4.3, 0.0),
-                    [0.0, 0.0, -sx * 25.0],
-                    BRASS,
-                );
-                add(
-                    cyl(0.2, 0.9),
-                    p(sx * 1.2, 0.4, 0.0),
-                    [0.0, 0.0, sx * 15.0],
-                    BLACK,
-                );
-            }
-            add(cyl(0.12, 1.0), p(0.0, 4.9, 0.0), UP, STEEL);
-            5.3
-        }
-        "cake" => {
-            add(cyl(3.0, 2.0), p(0.0, 1.0, 0.0), UP, rgb(245, 170, 190));
-            add(torus(3.0, 0.3), p(0.0, 2.0, 0.0), UP, ENAMEL);
-            add(cyl(2.0, 1.6), p(0.0, 2.8, 0.0), UP, rgb(250, 235, 220));
-            add(torus(2.0, 0.25), p(0.0, 3.6, 0.0), UP, rgb(245, 170, 190));
-            for k in 0..5 {
-                let a = k as f32 * 1.2566;
-                let (x, z) = (a.cos() * 1.3, a.sin() * 1.3);
-                add(cyl(0.12, 1.3), p(x, 4.25, z), UP, rgb(80, 150, 230));
-                add(
-                    lathe(&[[0.0, 0.0], [0.18, 0.15], [0.0, 0.6]], 10),
-                    p(x, 4.9, z),
-                    UP,
-                    rgb(255, 190, 40),
-                );
-            }
-            add(sphere(0.45), p(0.0, 4.0, 0.0), UP, rgb(200, 20, 40));
-            5.5
-        }
-        "rocket" => {
-            add(
-                lathe(
-                    &[
-                        [0.0, 0.0],
-                        [1.0, 0.0],
-                        [1.3, 1.0],
-                        [1.3, 5.0],
-                        [1.0, 6.5],
-                        [0.5, 7.5],
-                        [0.0, 8.0],
-                    ],
-                    32,
-                ),
-                p(0.0, 0.8, 0.0),
-                UP,
-                ENAMEL,
-            );
-            add(
-                lathe(
-                    &[[0.98, 0.0], [1.15, 0.0], [0.5, 1.5], [0.0, 2.0], [0.0, 0.0]],
-                    32,
-                ),
-                p(0.0, 6.8, 0.0),
-                UP,
-                rgb(215, 40, 40),
-            );
-            add(
-                cyl(0.55, 0.2),
-                p(0.0, 4.6, 1.3),
-                ALONG_Z,
-                rgb(120, 190, 230),
-            );
-            add(torus(0.55, 0.12), p(0.0, 4.6, 1.32), ALONG_Z, STEEL);
-            for k in 0..3 {
-                let a = k as f32 * 120.0;
-                let r = a.to_radians();
-                add(
-                    rbox([0.2, 2.2, 1.6], 0.08),
-                    p(r.sin() * 1.6, 1.6, r.cos() * 1.6),
-                    [0.0, a, 0.0],
-                    rgb(215, 40, 40),
-                );
-            }
-            add(
-                lathe(&[[0.0, 0.0], [0.7, 0.0], [0.9, 0.8], [0.0, 0.8]], 20),
-                p(0.0, 0.0, 0.0),
-                UP,
-                rgb(70, 70, 75),
-            );
-            8.8
-        }
-        "teapot" => {
-            let china = rgb(70, 140, 200);
-            add(
-                lathe(
-                    &[
-                        [0.0, 0.0],
-                        [1.6, 0.0],
-                        [2.5, 0.9],
-                        [2.7, 2.0],
-                        [2.2, 3.1],
-                        [1.2, 3.5],
-                        [0.0, 3.5],
-                    ],
-                    32,
-                ),
-                UP,
-                UP,
-                china,
-            );
-            add(
-                lathe(&[[0.0, 0.0], [1.3, 0.0], [0.9, 0.5], [0.0, 0.7]], 24),
-                p(0.0, 3.4, 0.0),
-                UP,
-                china,
-            );
-            add(sphere(0.35), p(0.0, 4.2, 0.0), UP, ENAMEL);
-            let spout = bezier(
-                Vec3::new(2.2, 1.0, 0.0),
-                Vec3::new(3.4, 1.4, 0.0),
-                Vec3::new(3.4, 3.0, 0.0),
-                Vec3::new(4.0, 3.6, 0.0),
-                12,
-            );
-            add(tube(&spout, 0.35, 12), UP, UP, china);
-            let handle = bezier(
-                Vec3::new(-2.4, 2.8, 0.0),
-                Vec3::new(-4.2, 3.2, 0.0),
-                Vec3::new(-4.0, 0.8, 0.0),
-                Vec3::new(-2.5, 1.0, 0.0),
-                12,
-            );
-            add(tube(&handle, 0.3, 12), UP, UP, china);
-            4.4
-        }
-        "crown" => {
-            let gold = rgb(240, 190, 50);
-            let outer = crate::mesh::circle_outline(2.6, 40, Vec2::ZERO);
-            let inner = crate::mesh::circle_outline(2.2, 40, Vec2::ZERO);
-            add(
-                extrude(ring_xz(&outer), vec![ring_xz(&inner)], 1.6),
-                p(0.0, 0.8, 0.0),
-                UP,
-                gold,
-            );
-            let jewels = [rgb(200, 20, 40), rgb(30, 90, 200), rgb(30, 160, 80)];
-            for k in 0..6 {
-                let a = k as f32 * std::f32::consts::TAU / 6.0;
-                let (x, z) = (a.cos() * 2.4, a.sin() * 2.4);
-                add(cone(0.6, 2.2), p(x, 1.5, z), UP, gold);
-                add(sphere(0.3), p(x, 3.7, z), UP, gold);
-                add(
-                    sphere(0.35),
-                    p(a.cos() * 2.65, 0.8, a.sin() * 2.65),
-                    UP,
-                    jewels[k % 3],
-                );
-            }
-            3.9
-        }
-        "cactus" => {
-            add(
-                lathe(
-                    &[[0.0, 0.0], [1.5, 0.0], [2.0, 2.2], [2.2, 2.4], [0.0, 2.4]],
-                    24,
-                ),
-                UP,
-                UP,
-                rgb(200, 100, 60),
-            );
-            let green = rgb(60, 140, 70);
-            add(
-                lathe(
-                    &[[0.0, 0.0], [1.0, 0.0], [1.0, 4.6], [0.7, 5.3], [0.0, 5.5]],
-                    12,
-                ),
-                p(0.0, 2.2, 0.0),
-                UP,
-                green,
-            );
-            for (sx, y) in [(1.0, 4.0), (-1.0, 5.0)] {
-                let arm = bezier(
-                    Vec3::new(0.0, y, 0.0),
-                    Vec3::new(sx * 2.2, y, 0.0),
-                    Vec3::new(sx * 2.0, y + 0.5, 0.0),
-                    Vec3::new(sx * 2.0, y + 2.0, 0.0),
-                    10,
-                );
-                add(tube(&arm, 0.55, 12), UP, UP, green);
-                add(sphere(0.55), p(sx * 2.0, y + 2.0, 0.0), UP, green);
-            }
-            add(sphere(0.45), p(0.0, 7.6, 0.0), UP, rgb(240, 80, 150));
-            8.0
-        }
-        // "radio", and anything unknown.
-        _ => {
-            let body = rgb(200, 70, 50);
-            add(rbox([6.0, 3.6, 2.4], 0.5), p(0.0, 1.8, 0.0), UP, body);
-            add(cyl(1.2, 0.3), p(-1.4, 1.8, 1.15), ALONG_Z, rgb(40, 35, 35));
-            add(torus(1.2, 0.15), p(-1.4, 1.8, 1.3), ALONG_Z, STEEL);
-            for k in 0..4 {
-                add(
-                    bx([2.0, 0.08, 0.05]),
-                    p(-1.4, 1.2 + k as f32 * 0.4, 1.33),
-                    UP,
-                    rgb(90, 85, 85),
-                );
-            }
-            add(
-                rbox([2.2, 1.0, 0.2], 0.1),
-                p(1.6, 2.4, 1.2),
-                UP,
-                rgb(250, 230, 160),
-            );
-            add(
-                bx([0.08, 0.8, 0.05]),
-                p(1.4, 2.4, 1.32),
-                UP,
-                rgb(200, 30, 30),
-            );
-            for x in [1.0, 2.2] {
-                add(cyl(0.35, 0.4), p(x, 1.1, 1.3), ALONG_Z, ENAMEL);
-            }
-            add(
-                tube(
-                    &[Vec3::new(2.4, 3.4, -0.6), Vec3::new(4.2, 7.0, -0.6)],
-                    0.08,
-                    8,
-                ),
-                UP,
-                UP,
-                STEEL,
-            );
-            add(sphere(0.2), p(4.2, 7.0, -0.6), UP, STEEL);
-            let handle = bezier(
-                Vec3::new(-2.4, 3.5, 0.0),
-                Vec3::new(-2.4, 5.0, 0.0),
-                Vec3::new(2.0, 5.0, 0.0),
-                Vec3::new(2.0, 3.5, 0.0),
-                12,
-            );
-            add(tube(&handle, 0.22, 10), UP, UP, BLACK);
-            5.0
-        }
-    };
-    (s, height)
+    let piece = crate::assets::piece("topper", name)
+        .or_else(|| crate::assets::piece("topper", "radio"))
+        .expect("the radio is always built in");
+    (vec![piece_shape(piece)], piece.height)
 }
 
 /// Moves and scales sub-shapes (rotation is kept; only uniform scale is possible, so the
@@ -1391,6 +584,10 @@ fn scale_shape(shape: Shape, k: f32) -> Shape {
             tip_radius: tip_radius * k,
             thickness: thickness * k,
             bore_radius: bore_radius * k,
+        },
+        Shape::Asset { name, scale } => Shape::Asset {
+            name,
+            scale: scale * k,
         },
     }
 }
@@ -2347,8 +1544,8 @@ mod tests {
     fn demo_palace_keeps_its_detail() {
         let (spec, picks) = palace(&demo_houses());
         spec.validate().unwrap();
-        let scene = Scene::from_spec(&spec);
-        // Four houses, 27 objects; every object a few thousand triangles.
+        let scene = Scene::from_spec_detailed(&spec);
+        // Four houses, 27 objects.
         assert_eq!(
             picks
                 .iter()
@@ -2356,13 +1553,26 @@ mod tests {
                 .count(),
             27
         );
+        // Enough triangles to look made, not so many that walking through it stutters:
+        // round shapes are cut to their size, and far away everything is simpler still.
+        let full = scene.triangle_count();
+        assert!((100_000..200_000).contains(&full), "{full} triangles");
+        let (mid, far) = (scene.triangle_count_at(1), scene.triangle_count_at(2));
         assert!(
-            scene.triangle_count() > 150_000,
-            "{} triangles",
-            scene.triangle_count()
+            mid * 2 <= full + full / 10,
+            "{mid} of {full} at the middle level"
         );
+        assert!(far * 3 <= full, "{far} of {full} far away");
+        // No object costs more than a few thousand, whatever it is covered in.
+        for (part, pick) in scene.parts.iter().zip(&picks) {
+            if matches!(pick, PalacePick::Item { .. }) {
+                let n = part.mesh.triangle_count();
+                assert!(n <= 9_000, "{}: {n} triangles", part.id);
+                assert!(!part.lods.is_empty(), "{} has no simpler version", part.id);
+            }
+        }
         let one = Scene::from_spec(&palace(&demo_houses()[3..]).0);
-        assert!(one.triangle_count() > 8_000, "{}", one.triangle_count());
+        assert!(one.triangle_count() > 5_000, "{}", one.triangle_count());
     }
 
     #[test]

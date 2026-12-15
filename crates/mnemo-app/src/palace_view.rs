@@ -537,7 +537,7 @@ impl PalaceView {
         let mut v = Self {
             dir,
             palace,
-            scene: Arc::new(Scene::from_spec(&templates::palace(&[]).0)),
+            scene: Arc::new(Scene::from_spec_detailed(&templates::palace(&[]).0)),
             picks: vec![],
             key: 0,
             yaw: YAW,
@@ -594,7 +594,7 @@ impl PalaceView {
             }
             None => templates::palace(&all),
         };
-        let scene = Scene::from_spec(&spec);
+        let scene = Scene::from_spec_detailed(&spec);
         self.distance = scene.default_explode_distance();
         self.scene = Arc::new(scene);
         self.picks = picks;

@@ -20,6 +20,12 @@ Working list of everything still to build or check. Sections follow the mileston
       when a part or the light moves, parts out of view are skipped, and the moving view is
       drawn with fewer pixels when frames come slower than 60 a second (sharp again at
       rest). The frame rate shows next to **Leave**; `walk_bench` times a walk.
+- [x] Palace furniture and toppers are Blender models (`scripts/blender/`, built into the
+      app from `crates/mnemo-3d/assets/palace/`), each at three levels of detail that swap
+      with their size on screen; coverings and houses spend segments by size. The sample
+      palace went from 475,000 triangles to 157,000 (75,000 and 49,000 at the far levels).
+- [ ] Palace models: the Blender pieces carry the earlier designs over one to one; richer
+      shapes (sculpted cushions, real bevels) can now be made by hand in the .blend file.
 - [ ] On foot: check the feel and the frame rate on a real Mac (walking and turning
       speed, mouse look); only tried under a slow software renderer so far.
 - [ ] Memory palace rooms as unlocks.

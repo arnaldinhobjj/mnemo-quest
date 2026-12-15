@@ -121,6 +121,7 @@ fn visit(
                     .unwrap_or_else(|| format!("Part {}", idx + 1)),
                 description: String::new(),
                 mesh: merged,
+                lods: Vec::new(),
                 rest: world,
                 color: colour,
                 metallic,

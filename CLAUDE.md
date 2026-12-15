@@ -43,6 +43,14 @@ read its two tables before adding or changing a way Mnemo teaches).
   `Viewer::scale` when it falls short, and the renderer redraws the shadow map and the
   part uniforms only when a part or the light moves. Time a walk with the `walk_bench`
   example before and after any change to the renderer or the palace's geometry.
+- Palace furniture and toppers are Blender models: `scripts/blender/build_palace_items.py`
+  (run with `pip install bpy`) reads the design sheet `palace_items.json` and writes one
+  GLB a piece, at three levels of detail, plus `manifest.json` into
+  `crates/mnemo-3d/assets/palace/`; `mnemo_3d::assets` builds them into the app and
+  `Shape::Asset` places one. After changing a piece run the script again and commit its
+  output. `Scene::from_spec_detailed` gives every part simpler versions, and the renderer
+  picks one by the part's size on screen. Coverings and houses stay code-built: use the
+  palace's own `sphere`, `torus`, `cyl` and `lathe` there, which spend segments by size.
 - `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
   C++ compiler to build): the model list, the one-time model download, audio conversion and
   `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through

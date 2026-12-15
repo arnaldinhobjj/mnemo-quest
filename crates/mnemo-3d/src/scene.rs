@@ -13,6 +13,9 @@ pub struct ScenePart {
     pub description: String,
     /// Mesh in the part's local space.
     pub mesh: Mesh,
+    /// Simpler versions of `mesh` for when the part is far away, the least simple first.
+    /// Empty when the part has only the one (see [`Scene::from_spec_detailed`]).
+    pub lods: Vec<Mesh>,
     /// Cached bounds of `mesh` (local space).
     pub bounds: Aabb,
     /// Local-to-world matrix when the assembly is fully assembled.
@@ -79,7 +82,77 @@ const STAGGER: f32 = 0.5;
 
 /// Builds the mesh for one spec shape, in its own local space.
 pub fn build_shape(shape: &Shape) -> Mesh {
+    build_shape_at(shape, 0)
+}
+
+/// `n` segments at a level of detail: halved for each level, but never under `least`.
+fn coarser(n: u32, level: usize, least: u32) -> u32 {
+    (n >> level.min(4)).max(least.min(n))
+}
+
+/// The mesh for one spec shape at a level of detail: 0 is [`build_shape`], and each next
+/// level spends about half the segments on round shapes (for parts seen from far away).
+/// A built-in model brings its own levels.
+pub fn build_shape_at(shape: &Shape, level: usize) -> Mesh {
+    if level == 0 {
+        return full_shape(shape);
+    }
     match shape {
+        Shape::RoundedBox { size, .. } if level >= 2 => mesh::box_mesh(*size),
+        Shape::Cylinder {
+            radius,
+            height,
+            segments,
+        } => mesh::cylinder_mesh(*radius, *height, coarser(*segments, level, 6)),
+        Shape::Sphere { radius } => {
+            mesh::sphere_mesh(*radius, coarser(16, level, 5), coarser(32, level, 8))
+        }
+        Shape::Lathe { profile, segments } => {
+            mesh::lathe_mesh(profile, coarser(*segments, level, 8), 30.0)
+        }
+        Shape::Tube {
+            path,
+            radius,
+            sides,
+            closed,
+        } => {
+            let pts: Vec<Vec3> = path.iter().map(|p| Vec3::from(*p)).collect();
+            mesh::tube_mesh(&pts, *radius, coarser(*sides, level, 4), *closed)
+        }
+        Shape::Torus {
+            major_radius,
+            minor_radius,
+        } => {
+            let around = coarser(64, level, 12);
+            let path: Vec<Vec3> = (0..around)
+                .map(|i| {
+                    let a = i as f32 / around as f32 * std::f32::consts::TAU;
+                    Vec3::new(a.cos() * major_radius, 0.0, a.sin() * major_radius)
+                })
+                .collect();
+            mesh::tube_mesh(&path, *minor_radius, coarser(20, level, 5), true)
+        }
+        Shape::Asset { name, scale } => asset_mesh(name, *scale, level),
+        other => full_shape(other),
+    }
+}
+
+/// A built-in model at a level of detail (an unknown name gives an empty mesh, which
+/// `Shape::check` reports).
+fn asset_mesh(name: &str, scale: f32, level: usize) -> Mesh {
+    crate::assets::model(name).map_or_else(Mesh::default, |m| {
+        let lod = &m.lods[level.min(crate::assets::DETAIL_LEVELS - 1)];
+        if scale == 1.0 {
+            lod.clone()
+        } else {
+            lod.transformed(Mat4::from_scale(Vec3::splat(scale)))
+        }
+    })
+}
+
+fn full_shape(shape: &Shape) -> Mesh {
+    match shape {
+        Shape::Asset { name, scale } => asset_mesh(name, *scale, 0),
         Shape::Box { size } => mesh::box_mesh(*size),
         Shape::RoundedBox { size, radius } => mesh::rounded_box_mesh(*size, *radius),
         Shape::Cylinder {
@@ -119,10 +192,19 @@ pub fn build_shape(shape: &Shape) -> Mesh {
 
 /// A part's mesh in its own local space: its shape and sub-shapes merged.
 pub fn part_mesh(p: &PartSpec) -> Mesh {
-    let mut mesh = p.shape.as_ref().map(build_shape).unwrap_or_default();
+    part_mesh_at(p, 0)
+}
+
+/// [`part_mesh`] at a level of detail (see [`build_shape_at`]).
+pub fn part_mesh_at(p: &PartSpec, level: usize) -> Mesh {
+    let mut mesh = p
+        .shape
+        .as_ref()
+        .map(|s| build_shape_at(s, level))
+        .unwrap_or_default();
     for sub in &p.shapes {
         mesh.append(
-            &build_shape(&sub.shape),
+            &build_shape_at(&sub.shape, level),
             mesh::transform(sub.position, sub.rotation_deg),
             sub.color,
         );
@@ -146,6 +228,7 @@ impl ScenePart {
             name: p.name.clone(),
             description: p.description.clone(),
             mesh,
+            lods: Vec::new(),
             rest: rest_matrix(p),
             color: p.color,
             metallic: p.material.metallic,
@@ -169,6 +252,36 @@ impl Scene {
             parts,
             mechanism: spec.mechanism.clone(),
         }
+    }
+
+    /// [`Scene::from_spec`], with simpler versions of each part for when it is far away
+    /// (for a scene with many objects, most of them small on screen: a memory palace).
+    /// A level that saves less than a fifth of the triangles of the one before is left out.
+    pub fn from_spec_detailed(spec: &AssemblySpec) -> Scene {
+        let mut scene = Scene::from_spec(spec);
+        for (part, p) in scene.parts.iter_mut().zip(&spec.parts) {
+            let mut last = part.mesh.triangle_count();
+            for level in 1..crate::assets::DETAIL_LEVELS {
+                let lod = part_mesh_at(p, level);
+                if lod.triangle_count() * 5 > last * 4 || lod.triangle_count() == 0 {
+                    break;
+                }
+                last = lod.triangle_count();
+                part.lods.push(lod);
+            }
+        }
+        scene
+    }
+
+    /// Triangles drawn when every part is at a level of detail (0 = the full meshes).
+    pub fn triangle_count_at(&self, level: usize) -> usize {
+        self.parts
+            .iter()
+            .map(|p| match level.min(p.lods.len()) {
+                0 => p.mesh.triangle_count(),
+                l => p.lods[l - 1].triangle_count(),
+            })
+            .sum()
     }
 
     /// Gives every part without an explode direction one pointing away from the model's

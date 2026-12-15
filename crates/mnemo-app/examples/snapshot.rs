@@ -64,8 +64,10 @@ fn main() {
         _ => "engine",
     };
     let scene = match which.as_deref() {
-        Some("palace") => Scene::from_spec(&templates::palace(&templates::demo_houses()).0),
-        Some("object") => Scene::from_spec(&catalogue()),
+        Some("palace") => {
+            Scene::from_spec_detailed(&templates::palace(&templates::demo_houses()).0)
+        }
+        Some("object") => Scene::from_spec_detailed(&catalogue()),
         Some(path) => gltf_load::load_glb_file(path).expect("load glb"),
         None => Scene::from_spec(&templates::engine_demo()),
     };

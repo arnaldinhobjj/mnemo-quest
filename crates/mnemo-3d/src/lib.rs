@@ -2,6 +2,7 @@
 //! orbit camera and glTF import. Pure CPU code with no GPU or UI dependency, so
 //! all of it is unit-testable headless; `mnemo-app` renders it with wgpu.
 
+pub mod assets;
 pub mod camera;
 pub mod explore;
 pub mod gltf_load;
