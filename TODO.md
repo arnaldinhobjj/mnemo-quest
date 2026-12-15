@@ -16,8 +16,12 @@ Working list of everything still to build or check. Sections follow the mileston
       `palace_view::Explore`): walls, doorways, stairs, recall an object by walking up to it.
 - [ ] On foot: real staircases instead of Page Up / Page Down, footsteps, a map of the
       houses, and markers over objects that are due.
-- [ ] On foot: check the feel on a real Mac (walking and turning speed, mouse look);
-      only tried under a slow software renderer so far.
+- [x] On foot at 60 frames a second: the shadow map and the part data are made again only
+      when a part or the light moves, parts out of view are skipped, and the moving view is
+      drawn with fewer pixels when frames come slower than 60 a second (sharp again at
+      rest). The frame rate shows next to **Leave**; `walk_bench` times a walk.
+- [ ] On foot: check the feel and the frame rate on a real Mac (walking and turning
+      speed, mouse look); only tried under a slow software renderer so far.
 - [ ] Memory palace rooms as unlocks.
 - [ ] "Game first" ideas held for later: a world map of topics, boss quizzes, lives.
 - [ ] The time zone is read once at start (`date +%z`): a trip or a clock change needs a

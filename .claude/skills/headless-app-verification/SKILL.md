@@ -529,7 +529,10 @@ two seconds may not move at all: hold for several seconds and compare screenshot
 asks about the object in reach (its outline and the prompt at the bottom show which);
 the answer box then has focus, so `xdotool type`, `Return` to reveal, and the grade
 buttons are in the card at the top right. **Upstairs** / **Downstairs** show at the bottom
-left inside a house with more than one floor (18 objects make a second floor).
+left inside a house with more than one floor (18 objects make a second floor). The frame
+rate of the last stretch walked shows next to **Leave**; here it is far under 60, so the
+moving view drops to 50% detail (a screenshot while a key is held is soft on purpose, one
+taken at rest is sharp). To compare builds, time a walk with the `walk_bench` example.
 
 ## Workflow
 

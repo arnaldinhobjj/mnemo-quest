@@ -29,7 +29,9 @@ remembering, never time spent or clicks:
   doorways let you through. Titles stay hidden: walk up to an object and press **E** (or
   click it) to be asked what it stands for, then see the lesson and mark yourself, just
   as on a guided walk. Each object recalled is scheduled for its next review, earns XP
-  and counts towards the "from memory" quest.
+  and counts towards the "from memory" quest. The frame rate of the last stretch walked
+  shows next to **Leave**; if it falls under 60 the moving view is drawn with less
+  detail until it holds, and it is sharp again whenever you stand still.
 
 There is no leaderboard and nothing to buy: the research review in `docs/research` found
 that points as the main driver and comparison with others can lower interest. The ledger

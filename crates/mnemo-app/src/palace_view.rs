@@ -123,9 +123,57 @@ pub struct Explore {
     last: Option<Instant>,
     /// Objects asked about on this visit.
     done: Vec<Stop>,
+    /// The frame rate while walking: the time and number of frames since it was last
+    /// read, and the last reading in frames a second.
+    paced: (f32, u32),
+    fps: Option<f32>,
+    /// How much of the full resolution the view is drawn at while moving. It steps down
+    /// when frames come slower than [`TARGET_FPS`], and a still view is always sharp.
+    scale: f32,
+    /// Readings in a row on target (positive) or short of it (negative).
+    run: i32,
+    /// The view is still drawn for moving: set by a step, and cleared a moment after the
+    /// last one (a held key can repeat as release and press), when one sharp frame follows.
+    moving: bool,
 }
 
+/// How long after the last step the view counts as moving.
+const SETTLE: Duration = Duration::from_millis(150);
+/// The frame rate walking should hold: below it the view is drawn with fewer pixels.
+const TARGET_FPS: f32 = 60.0;
+/// Frames between two readings of the frame rate, and the longest that many may take
+/// (so a very slow start is put right within a second).
+const PACE_FRAMES: u32 = 20;
+const PACE_TIME: f32 = 1.0;
+/// The least of the full resolution the moving view is ever drawn at.
+const MIN_SCALE: f32 = 0.5;
+/// Readings on target in a row before a lowered resolution is tried higher again.
+const STEADY: i32 = 15;
+
 impl Explore {
+    /// Counts a frame that took `dt` seconds while walking, and every [`PACE_FRAMES`] (or
+    /// [`PACE_TIME`]) reads the frame rate and lowers the resolution if it fell short.
+    fn pace(&mut self, dt: f32) {
+        self.paced.0 += dt;
+        self.paced.1 += 1;
+        if self.paced.1 < PACE_FRAMES && self.paced.0 < PACE_TIME {
+            return;
+        }
+        let fps = self.paced.1 as f32 / self.paced.0.max(1e-6);
+        self.paced = (0.0, 0);
+        self.fps = Some(fps);
+        (self.scale, self.run) = next_scale(self.scale, self.run, fps);
+    }
+
+    /// The resolution to draw at now: full when standing still.
+    fn render_scale(&self) -> f32 {
+        if self.moving {
+            self.scale
+        } else {
+            1.0
+        }
+    }
+
     fn stride(&self) -> Stride {
         let axis = |plus: Dir, minus: Dir| {
             f32::from(u8::from(self.held[plus as usize]))
@@ -142,6 +190,28 @@ impl Explore {
     fn facing(&self) -> Option<Stop> {
         self.walker.facing(&self.plan).map(|s| (s.house, s.item))
     }
+}
+
+/// The resolution to draw at after a reading of `fps` at `scale`, and the new count of
+/// readings in a row on target (`run` > 0) or short of it (`run` < 0). One slow reading
+/// changes nothing (a single hitch is not a slow machine); a second lowers the resolution
+/// in proportion to the shortfall: pixels are what a slow graphics card runs out of, and
+/// their number goes with the square of the scale. After [`STEADY`] readings on target a
+/// lowered resolution is tried a step higher again.
+fn next_scale(scale: f32, run: i32, fps: f32) -> (f32, i32) {
+    // A little slack for an uneven frame.
+    if fps >= TARGET_FPS * 0.95 {
+        let run = run.max(0) + 1;
+        if run >= STEADY && scale < 1.0 {
+            return ((scale * 1.1).min(1.0), 0);
+        }
+        return (scale, run);
+    }
+    if run >= 0 {
+        return (scale, -1);
+    }
+    let lower = scale * (fps / TARGET_FPS).sqrt().clamp(0.7, 0.95);
+    (lower.max(MIN_SCALE), -1)
 }
 
 /// The message for a key pressed or released while exploring on foot, if it is one of the
@@ -561,6 +631,11 @@ impl PalaceView {
             held: [false; 6],
             last: None,
             done: Vec::new(),
+            paced: (0.0, 0),
+            fps: None,
+            scale: 1.0,
+            run: 0,
+            moving: false,
         });
         self.rebuild();
     }
@@ -810,12 +885,24 @@ impl PalaceView {
     /// Moves a glide on to `now`; called every frame while one is under way.
     pub fn frame(&mut self, now: Instant) {
         if let Some(e) = &mut self.explore {
-            let dt = e
-                .last
-                .map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
-            e.last = Some(now);
+            let since = e.last.map(|t| now.saturating_duration_since(t));
+            let dt = since.map_or(0.0, |d| d.as_secs_f32());
+            if !e.stride().is_still() {
+                e.moving = true;
+            } else if since.is_none_or(|d| d > SETTLE) {
+                e.moving = false;
+            }
+            if !e.stride().is_still() || !e.moving {
+                e.last = Some(now);
+            }
             let stride = e.stride();
             e.walker.step(&e.plan, stride, dt);
+            // A first frame after standing still, or a hitch, says nothing about the pace.
+            if !stride.is_still() && dt > 0.0 && dt < 1.0 {
+                e.pace(dt);
+            } else if !e.moving {
+                e.paced = (0.0, 0);
+            }
         }
         let Some(g) = &mut self.glide else {
             return;
@@ -841,7 +928,7 @@ impl PalaceView {
             || self
                 .explore
                 .as_ref()
-                .is_some_and(|e| self.walk.is_none() && !e.stride().is_still())
+                .is_some_and(|e| e.moving || (self.walk.is_none() && !e.stride().is_still()))
     }
 
     fn end_walk(&mut self) {
@@ -1271,6 +1358,15 @@ impl PalaceView {
             "On foot · {place} · {} of {total} recalled · W A S D walk • drag looks • E recalls",
             e.done.len()
         );
+        // The frame rate of the last stretch walked, and the resolution it was drawn at
+        // when that had to come down to hold the pace.
+        let pace = e.fps.map_or(String::new(), |fps| {
+            if e.scale < 0.995 {
+                format!("{fps:.0} fps at {:.0}% detail", e.scale * 100.0)
+            } else {
+                format!("{fps:.0} fps")
+            }
+        });
         let stairs = |label: &'static str, by: i32| {
             button(text(label).size(13))
                 .padding([5, 12])
@@ -1286,12 +1382,15 @@ impl PalaceView {
                 .push(stairs("Upstairs (PgUp)", 1))
                 .push(stairs("Downstairs (PgDn)", -1));
         }
-        let controls = controls.push(Space::new().width(Length::Fill)).push(
-            button(text("Leave (Esc)").size(13))
-                .padding([5, 12])
-                .style(ui::chip)
-                .on_press(Message::Palace(PalaceMsg::LeaveExplore)),
-        );
+        let controls = controls
+            .push(Space::new().width(Length::Fill))
+            .push(text(pace).size(12).color(MUTED))
+            .push(
+                button(text("Leave (Esc)").size(13))
+                    .padding([5, 12])
+                    .style(ui::chip)
+                    .on_press(Message::Palace(PalaceMsg::LeaveExplore)),
+            );
         (status, controls.into())
     }
 
@@ -2144,6 +2243,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         frame_part: walk_part.filter(|_| p.explore.is_none()),
         camera_move: p.glide.as_ref().map(Glide::camera_move),
         eye: p.explore.as_ref().map(|e| e.walker.camera(&e.plan)),
+        scale: p.explore.as_ref().map_or(1.0, Explore::render_scale),
     })
     .width(Length::Fill)
     .height(Length::Fill);
@@ -2314,6 +2414,34 @@ pub fn walk_score(remembered: usize, half: usize, total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_frame_rate_lowers_the_resolution_but_never_below_half() {
+        // On target (or a frame short of it) nothing changes.
+        assert_eq!(next_scale(1.0, 0, 60.0), (1.0, 1));
+        assert_eq!(next_scale(1.0, 3, 120.0), (1.0, 4));
+        assert_eq!(next_scale(0.8, 0, 58.0), (0.8, 1));
+        // One slow reading alone changes nothing either: it may be a single hitch.
+        assert_eq!(next_scale(1.0, 5, 30.0), (1.0, -1));
+        // A second in a row gives the view fewer pixels, more of them the further short.
+        let (a, b) = (next_scale(1.0, -1, 50.0).0, next_scale(1.0, -1, 30.0).0);
+        assert!(b < a && a < 1.0, "{a} {b}");
+        // However slow, it stops at half.
+        let (mut scale, mut run) = (1.0, 0);
+        for _ in 0..20 {
+            (scale, run) = next_scale(scale, run, 5.0);
+        }
+        assert_eq!(scale, MIN_SCALE);
+        // Back on target for a while, it is tried a step sharper, up to full.
+        for _ in 0..STEADY {
+            (scale, run) = next_scale(scale, run, 60.0);
+        }
+        assert!(scale > MIN_SCALE && scale < 1.0, "{scale}");
+        for _ in 0..STEADY * 10 {
+            (scale, run) = next_scale(scale, run, 60.0);
+        }
+        assert_eq!(scale, 1.0);
+    }
 
     #[test]
     fn walk_scores_count_half_answers_apart() {

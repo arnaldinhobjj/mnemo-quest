@@ -52,6 +52,7 @@ the result, and the mistakes made before.
 |---|---|
 | `cargo run -p mnemo-app` | The app (`--project <dir>`, `--projects-dir <dir>`, or a `.glb` path). |
 | `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -q -p mnemo-app --example snapshot -- <out_dir>` | PNG renders of the 3D engine (assembled, half and fully exploded, close-up, rear, cutaway, running) without a window. Add `palace` for a sample memory palace (four houses of different sizes) or `object` for every palace object on a grid. |
+| `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run --release -q -p mnemo-app --example walk_bench -- [out_dir] [frames] [WxH] [scale]` | What a frame costs while walking the sample palace on foot (prepare and draw time, draw calls), plus the first and last frame as PNG. Run it before and after a change to the renderer or the palace: a software renderer's numbers only compare builds, the real frame rate is the one shown next to **Leave** on a Mac. |
 | `cargo run -q -p mnemo-app --example animation_frames -- <out_dir> [frames] [name…]` | Contact sheets (PNG) and per-frame SVGs of the chat animations, with captions, without a window or GPU. |
 | `cargo run -q -p mnemo-app --example engine_sound -- <out.wav>` | The synthesised engine sound as a WAV file. |
 | `python3 scripts/mock_claude.py 8765 <log>` | A local stand-in for Anthropic's API and Google's Interactions API (video): start the app with `ANTHROPIC_BASE_URL=http://127.0.0.1:8765` and the key `sk-ant-test-key-1234` to check real-answer streaming, errors and what the app sends, without a real key or cost. For videos also set `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8765` (key `test-gemini-key`) and `MNEMO_VIDEO_POLL_MS=1000`; clips are ffmpeg test patterns, odd jobs inline and even ones by link. |
@@ -204,6 +205,10 @@ Functions in code meant to be reused:
   `palace_view::Explore` holds the walker; `Viewer::eye` draws through its camera; a
   question on foot is a one-stop `Walk` (`ask_on_foot`), so marking, scheduling and XP are
   the walk's. Keep `palace_plan` in step with `room_shapes` when walls or slots change.
+  Walking has to hold 60 frames a second: `Explore::pace` reads the frame rate (shown
+  next to **Leave**) and `next_scale` lowers `Viewer::scale` when it falls short; the
+  renderer redraws the shadow map and the part uniforms only when a part or the light
+  moves (`SceneRenderer::update`), and skips parts outside the view.
 - `mnemo_core::game` (`Game`, `award_for`, `level_of`, `streak`, `todays_quests`, `tree`,
   `badges`) and `mnemo-app`'s `quest_ui.rs`: **Mnemo Quest**, the game layer (the Quest
   tab). XP is paid in `App::record_concept` (marked answers only), `review_answered`

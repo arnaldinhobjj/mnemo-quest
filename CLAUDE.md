@@ -38,7 +38,11 @@ read its two tables before adding or changing a way Mnemo teaches).
   never for reading, time spent or "I get it", and no leaderboards.
 - Walking the memory palace on foot: `mnemo_3d::explore` (the walker and its camera) over
   `templates::palace_plan` (walls, doorways, stands), shown by `palace_view::Explore`. A
-  question on foot is a one-stop walk. Keep the plan in step with `room_shapes`.
+  question on foot is a one-stop walk. Keep the plan in step with `room_shapes`. Walking
+  has to hold 60 frames a second: `Explore::pace` reads the frame rate and lowers
+  `Viewer::scale` when it falls short, and the renderer redraws the shadow map and the
+  part uniforms only when a part or the light moves. Time a walk with the `walk_bench`
+  example before and after any change to the renderer or the palace's geometry.
 - `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
   C++ compiler to build): the model list, the one-time model download, audio conversion and
   `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through

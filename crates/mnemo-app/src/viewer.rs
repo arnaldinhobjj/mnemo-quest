@@ -64,6 +64,9 @@ pub struct Viewer {
     /// Look through this camera instead of framing anything (walking through the scene
     /// in first person).
     pub eye: Option<OrbitCamera>,
+    /// How much of the full resolution to draw the scene at (1 = every pixel). Lower
+    /// values keep the frame rate up on a slow graphics card while the camera moves.
+    pub scale: f32,
 }
 
 /// A glide from one framing to another. Both ends are framed once, at their own angles,
@@ -180,6 +183,10 @@ impl shader::Program<ViewerMessage> for Viewer {
                         shader::Action::publish(ViewerMessage::Orbit(delta)).and_capture(),
                     );
                 }
+                if self.eye.is_some() {
+                    // On foot nothing is hovered: the object in reach is outlined instead.
+                    return None;
+                }
                 let at = cursor.position_in(bounds);
                 let hovered = at.and_then(|p| self.pick_at(bounds, p));
                 if self.track_pointer && (hovered.is_some() || hovered != state.hovered) {
@@ -248,6 +255,7 @@ impl shader::Program<ViewerMessage> for Viewer {
             parts,
             staging,
             cut: self.cutaway.then_some(CUT_PLANE),
+            scale: self.scale.clamp(0.25, 1.0),
         }
     }
 
@@ -275,6 +283,7 @@ pub struct ScenePrimitive {
     parts: Vec<PartDraw>,
     staging: Staging,
     cut: Option<(Vec3, f32)>,
+    scale: f32,
 }
 
 pub struct ViewerPipeline {
@@ -316,7 +325,10 @@ impl shader::Primitive for ScenePrimitive {
             proj: self.camera.projection(w.max(1.0) / h.max(1.0)),
             eye: self.camera.eye(),
             parts: &self.parts,
-            viewport_size: (w.round() as u32, h.round() as u32),
+            viewport_size: (
+                (w * self.scale).round() as u32,
+                (h * self.scale).round() as u32,
+            ),
             scene_centre: self.staging.centre,
             scene_radius: self.staging.radius,
             ground_y: self.staging.ground_y,
