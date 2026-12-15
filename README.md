@@ -1,6 +1,32 @@
-# Mnemo
+# Mnemo Quest
 
-Native macOS AI tutor in Rust. Full design: [PLAN.md](PLAN.md).
+A gamified copy of [Mnemo](https://github.com/arnaldinhobjj/mnemo), the native macOS AI
+tutor in Rust. Full design: [PLAN.md](PLAN.md).
+
+## The game layer
+
+The sidebar's **Quest** tab turns the learning Mnemo already tracks into a game. It rewards
+remembering, never time spent or clicks:
+
+- **XP and levels.** Points come only from marked answers: 10 for a quick check right in
+  its lesson, 20 from memory, 30 a day or more later without help (the same bar as proof of
+  learning), a little for trying from memory and missing, and nothing for reading or
+  pressing **I get it**. Explaining an idea back, recalling it at a wrap-up, reviewing
+  memory cards and walking the palace earn XP too. An idea landing (+15), turning solid
+  (+50) or mastered (+150) pays once. Levels take 100, 300, 600, 1000… XP.
+- **Streak with freeze days.** Any day with practice counts. Every 7 days in a row banks a
+  freeze day (at most 2) that covers a missed day. Days end at your local midnight.
+- **Three quests a day** (+20 XP each): answer 3 questions from memory, explain an idea in
+  your own words, and make an idea solid (or land a new one when none is ready).
+- **Skill tree.** Each subject's ideas in tiers, on top of the ideas they build on; an
+  idea not landed yet whose foundation hasn't landed either shows a lock.
+- **Badges** for learning milestones (first right answer, first solid idea, three solid
+  teach-backs, a week's streak…), and **Recent XP** with the reason for each award.
+
+There is no leaderboard and nothing to buy: the research review in `docs/research` found
+that points as the main driver and comparison with others can lower interest. The ledger
+is `~/Mnemo/Learner/game.json`; on first run it is worked out from the learning already
+stored. Rules: `mnemo_core::game`; the tab: `mnemo-app`'s `quest_ui.rs`.
 
 ## Status: Milestone 0 spike (3D explorer)
 

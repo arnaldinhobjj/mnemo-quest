@@ -5,6 +5,18 @@ Working list of everything still to build or check. Sections follow the mileston
 
 ## Now (open items from the current work)
 
+### Mnemo Quest (the game layer)
+
+- [x] XP, levels, streak with freeze days, daily quests, badges, skill tree, the Quest tab,
+      "+N XP" lines in Activity (`mnemo_core::game`, `quest_ui.rs`).
+- [ ] A moment of celebration in the chat when XP is earned or a level is reached (today
+      it shows only in Activity and the Quest tab).
+- [ ] Skill tree: click an idea to open its lesson or start a refresher.
+- [ ] Memory palace rooms as unlocks.
+- [ ] "Game first" ideas held for later: a world map of topics, boss quizzes, lives.
+- [ ] The time zone is read once at start (`date +%z`): a trip or a clock change needs a
+      restart.
+
 - [x] Local AI: connect a model running on this computer through any OpenAI-compatible server (Ollama, LM Studio, llama.cpp's server) from the **AI team** card (`mnemo_llm::local`, `Settings/ai.json`). It answers the chat like Claude does; no web search, so Research first stays with Claude.
 - [x] AI team: an orchestrator hands each message to the best-fitting specialist (Tutor, Quiz maker, Card maker, Coach), checks the reply and sends it back with what to fix, at most twice (`mnemo_core::team`, `mnemo_app::team`). Off by default; each seat can use a different AI.
 - [?] Local AI and AI team: only checked against `scripts/mock_claude.py`. Try a real Ollama and LM Studio (model list, streaming, a reasoning model's `<think>` text left out, a slow first reply while the model loads) and the team on a real Claude key (how often the orchestrator sends a good draft back, and what a message then costs).

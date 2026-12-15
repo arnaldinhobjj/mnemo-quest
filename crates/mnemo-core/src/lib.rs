@@ -8,6 +8,7 @@ pub mod checks;
 pub mod diagnosis;
 pub mod feedback;
 pub mod flash;
+pub mod game;
 pub mod mastery;
 pub mod order;
 pub mod palace;

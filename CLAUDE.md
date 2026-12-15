@@ -1,4 +1,4 @@
-# Mnemo — instructions for Claude
+# Mnemo Quest — instructions for Claude
 
 Native macOS AI tutor in Rust. Product design: `PLAN.md`. Open work: `TODO.md` (update it
 when you finish or discover work). `AGENTS.md` is the same guide for every AI assistant
@@ -32,6 +32,10 @@ read its two tables before adding or changing a way Mnemo teaches).
   orchestrator's prompt, each specialist's brief, the background run) and `ai_ui.rs` (the
   **AI team** card). A reply goes back at most `MAX_REDOS` times: never add a path that
   checks or rewrites outside that loop. Test it only against the mock.
+- The game layer (this repository is Mnemo Quest, a gamified copy of Mnemo): `mnemo_core::game`
+  (XP, levels, streak, quests, badges, skill tree) and `mnemo-app`'s `quest_ui.rs` (the
+  sidebar's **Quest** tab). XP is paid only for marked answers, cards and palace walks:
+  never for reading, time spent or "I get it", and no leaderboards.
 - `crates/mnemo-voice`: local speech-to-text (Whisper through `whisper-rs`; needs cmake and a
   C++ compiler to build): the model list, the one-time model download, audio conversion and
   `transcribe`. Talking with Mnemo: `speech.rs` (speaking voices: Supertonic through

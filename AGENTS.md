@@ -199,6 +199,11 @@ Functions in code meant to be reused:
   plain messages), `App::record_diagnosis` tells Claude how each answer went, and the
   lesson's teaching block carries `start` (`Note::start`: `basics`, `gaps`, `ahead`), shown
   on the teaching line and in Activity. Not evidence, not kept for reviews.
+- `mnemo_core::game` (`Game`, `award_for`, `level_of`, `streak`, `todays_quests`, `tree`,
+  `badges`) and `mnemo-app`'s `quest_ui.rs`: **Mnemo Quest**, the game layer (the Quest
+  tab). XP is paid in `App::record_concept` (marked answers only), `review_answered`
+  (memory cards) and after a palace walk, through `App::show_gain`. Never pay XP for
+  reading, time spent or "I get it", and never add a leaderboard: see the module's header.
 - `mnemo_core::rhythm` (`review_times`, `week`, `summary`, `TARGET`) and
   `sidebar::rhythm_section`: **Coming back** at the top of the You tab, days with a review
   in the last week, worked out from concept evidence (an answer after an hour out of
